@@ -1,5 +1,6 @@
 // SteamCMD: Valve's command-line Steam client, used to install and update
-// dedicated servers (Project Zomboid is app 380870) with an anonymous login.
+// dedicated servers (Project Zomboid is app 380870, Rust is 258550) with an
+// anonymous login.
 const fs = require('fs');
 const fsp = require('fs/promises');
 const path = require('path');
@@ -8,6 +9,7 @@ const AdmZip = require('adm-zip');
 const { download } = require('../../engine/http');
 
 const STEAMCMD_URL = 'https://steamcdn-a.akamaihd.net/client/installer/steamcmd.zip';
+const STEAMCMD_LINUX_URL = 'https://steamcdn-a.akamaihd.net/client/installer/steamcmd_linux.tar.gz';
 
 /** Check that steamcmd.exe is signed by Valve before running it (Windows only). */
 function verifyValveSignature(exe) {
@@ -23,9 +25,23 @@ function verifyValveSignature(exe) {
   );
 }
 
+/** SteamCMD for Linux, used to test the engine against a real server (the app itself is for Windows). */
+async function ensureSteamCmdLinux(dir, log) {
+  const script = path.join(dir, 'steamcmd.sh');
+  if (fs.existsSync(script)) return script;
+  await fsp.mkdir(dir, { recursive: true });
+  log('Downloading SteamCMD (Valve\'s tool for installing game servers)...');
+  const archive = path.join(dir, 'steamcmd_linux.tar.gz');
+  await download(STEAMCMD_LINUX_URL, archive);
+  await new Promise((resolve, reject) => execFile('tar', ['-xzf', archive, '-C', dir], (err) => (err ? reject(err) : resolve())));
+  await fsp.rm(archive, { force: true });
+  return script;
+}
+
 /** Download SteamCMD into `dir` the first time. Returns the path to steamcmd.exe. */
-async function ensureSteamCmd(dir, log = () => {}) {
-  if (process.platform !== 'win32') throw new Error('Hosting Project Zomboid is only supported on Windows for now');
+async function ensureSteamCmd(dir, log = () => {}, { game = 'Project Zomboid', linux = false } = {}) {
+  if (linux && process.platform === 'linux') return ensureSteamCmdLinux(dir, log);
+  if (process.platform !== 'win32') throw new Error(`Hosting ${game} is only supported on Windows for now`);
   const exe = path.join(dir, 'steamcmd.exe');
   if (fs.existsSync(exe)) return exe;
   await fsp.mkdir(dir, { recursive: true });
@@ -61,7 +77,8 @@ function appUpdate(steamcmd, installDir, appId, { onProgress = () => {}, log = (
       const lines = buffer.split(/\r?\n|\r/);
       buffer = lines.pop();
       for (const raw of lines) {
-        const line = raw.trim();
+        // SteamCMD colours its text on some systems; those codes mean nothing in the app's console.
+        const line = raw.replace(/\x1b\[[0-9;]*m/g, '').trim();
         if (!line) continue;
         const progress = line.match(/Update state \(0x[0-9a-f]+\) (\w[\w ]*?), progress: ([\d.]+)/i);
         if (progress) {

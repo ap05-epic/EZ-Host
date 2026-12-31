@@ -402,7 +402,8 @@ input[type=range] { width: 100%; accent-color: var(--accent); }
 .tour-count { font-size: 12px; color: var(--muted); }
 
 /* ---------- Per-game parts ---------- */
-html:not([data-game="zomboid"]) .zb-only { display: none !important; }
+html:not([data-game="zomboid"]) .zb-only,
+html:not([data-game="rust"]) .rust-only { display: none !important; }
 /* Accent swatches for every theme's choices */
 .accent-row { flex-wrap: wrap; }
 .accent-swatch.orange span { background: #ff7a1a; }
@@ -447,7 +448,21 @@ html[data-game="zomboid"] #pack-update-card,
 html[data-game="zomboid"] #plugin-card,
 html[data-game="zomboid"] #bedrock-card,
 html[data-game="zomboid"] #tool-share-card,
-html[data-game="zomboid"] #tab-world > :not(.zb-only) { display: none !important; }
+html[data-game="zomboid"] #tab-world > :not(.zb-only),
+html[data-game="rust"] #tab-friends > :not(.rust-only),
+html[data-game="rust"] #settings-form,
+html[data-game="rust"] .icon-card,
+html[data-game="rust"] #perf-card,
+html[data-game="rust"] #software-card,
+html[data-game="rust"] #pack-update-card,
+html[data-game="rust"] #plugin-card,
+html[data-game="rust"] #bedrock-card,
+html[data-game="rust"] #tool-share-card,
+html[data-game="rust"] #playit-card,
+html[data-game="rust"] #playit-pill,
+html[data-game="rust"] .tab:is([data-tab="mods"], [data-tab="world"]) { display: none !important; }
+#online-box .grow { flex: 1; min-width: 200px; }
+#rust-join p { margin: 10px 0 0; }
 .zbmap-wrap { position: relative; height: 540px; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; background: #2d3a24; cursor: grab; }
 .zbmap-wrap.dragging { cursor: grabbing; }
 .zbmap-wrap canvas { display: block; width: 100%; height: 100%; }

@@ -1,0 +1,762 @@
+// Rust (the Facepunch game) support for ServerManager. A server's selfhost.json
+// has game: 'rust'; everything game-specific goes through this class, and the
+// manager keeps doing the shared parts (config, events, console, backups).
+//
+// Layout on disk:
+//   <data>/games/steamcmd/       SteamCMD (shared with Project Zomboid)
+//   <data>/games/rust-server/    the dedicated server (shared by all Rust servers)
+//   <server>/world/              this server's own data: cfg/server.cfg, the map, saves, players
+//   <server>/.selfhost/          the app's own files: rust.log and the list of known players
+const fs = require('fs');
+const fsp = require('fs/promises');
+const path = require('path');
+const crypto = require('crypto');
+const { ensureSteamCmd, appUpdate } = require('../zomboid/steamcmd');
+const { RustProcess } = require('./process');
+const { RustConnection } = require('./connection');
+const { firewallStatus, allowThroughFirewall } = require('./firewall');
+const { localAccounts, findAccount } = require('./steam');
+const { isPrivate, lanAddresses } = require('./router');
+const cfg = require('./config');
+
+const APP_ID = 258550;
+const NEEDED_DISK_GB = 7; // about 5.3 GB installed, plus room to download and for the world
+const FIRST_PORT = 28015;
+const MAP = { min: 1000, max: 6000, default: 3000 };
+const MAX_SEED = 2147483647;
+const GAME_MODES = ['vanilla', 'softcore', 'hardcore'];
+// Files the game itself starts over when its monthly update resets the map.
+const WORLD_FILES = /^(proceduralmap\.|sv\.files\.|sv\.ugc_moderation\.|player\.states\.|relationship\.|clans\.)/;
+const BLUEPRINT_FILES = /^player\.blueprints\./;
+// What Rust uses when a setting is not in server.cfg, for changing it back while the server runs.
+const DEFAULTS = { 'decay.scale': '1', 'decay.upkeep': 'true', 'server.description': '' };
+
+const exeName = () => (process.platform === 'win32' ? 'RustDedicated.exe' : 'RustDedicated');
+const whole = (value, min, max, fallback) => {
+  const n = Math.floor(Number(value));
+  return Number.isFinite(n) && String(value).trim() !== '' ? Math.max(min, Math.min(max, n)) : fallback;
+};
+const randomSeed = () => crypto.randomInt(1, MAX_SEED);
+const onOff = (value, fallback) => (value === undefined ? fallback : /^(true|1|yes)$/i.test(String(value)));
+
+/**
+ * Memory a map size needs with a few players, in MB. Grows with the area of the
+ * map: an empty server used 2.5 GB at size 1500, 4.1 GB at 3000 and 6.4 GB at 4500.
+ * 1.5 GB on top is room for players and bases.
+ */
+function memoryForMap(worldSize) {
+  const size = whole(worldSize, MAP.min, MAP.max, MAP.default);
+  return Math.ceil((2170 + 214 * (size / 1000) ** 2 + 1500) / 512) * 512;
+}
+
+/** Why Rust turned a player away, in words the host can act on. */
+function explainRejection(reason) {
+  if (/NetworkIdentityFailure|Steam Auth/i.test(reason)) {
+    return /NetworkIdentityFailure/i.test(reason)
+      ? 'Steam saw a different address than the one they connected to. Turn off any VPN on both PCs, and have them connect to the address shown in the app, not through a tunnel.'
+      : 'Steam could not check their account. They should restart Steam and try again; also turn off any VPN.';
+  }
+  if (/Incompatible Version|protocol|Client update required/i.test(reason)) return 'Their game and this server are on different versions. They should update Rust in Steam, and you should restart this server so it updates too.';
+  if (/banned/i.test(reason)) return 'They are banned.';
+  if (/EAC|EasyAntiCheat|Anti/i.test(reason)) return 'The anti-cheat check failed. They should restart Rust from Steam.';
+  return null;
+}
+
+class RustGame {
+  constructor(manager) {
+    this.m = manager;
+    this.installDir = path.join(manager.paths.root, 'games', 'rust-server');
+    this.steamcmdDir = path.join(manager.paths.root, 'games', 'steamcmd');
+    this.updating = null;
+    this.connections = new Map();
+    this.timers = new Map();
+    this.refused = new Map(); // id -> Map(steamId -> { steamId, name, at })
+  }
+
+  exe() {
+    return path.join(this.installDir, exeName());
+  }
+
+  worldDir(id) {
+    return path.join(this.m.serverDir(id), 'world');
+  }
+
+  cfgDir(id) {
+    return path.join(this.worldDir(id), 'cfg');
+  }
+
+  serverCfg(id) {
+    return path.join(this.cfgDir(id), 'server.cfg');
+  }
+
+  options(id) {
+    return this.m.readConfig(id).rust || {};
+  }
+
+  async setOptions(id, patch) {
+    const rust = { ...this.options(id), ...patch };
+    await this.m.updateConfig(id, { rust });
+    return rust;
+  }
+
+  running(id) {
+    const proc = this.m.processes.get(id);
+    return Boolean((proc && proc.child) || this.m.startupStates.has(id));
+  }
+
+  /** Steam accounts on this PC, so the host can be made admin without looking up an ID. */
+  hostAccounts() {
+    return localAccounts();
+  }
+
+  /** A game port no other Rust server uses. The next port up lists the server; the one after takes commands. */
+  freePort(exceptId) {
+    const used = new Set(this.m.list().filter((s) => s.id !== exceptId && s.game === 'rust').map((s) => Number(s.port)));
+    let port = FIRST_PORT;
+    while (used.has(port)) port += 10;
+    return port;
+  }
+
+  // ---------- installing ----------
+
+  /** Install (first time) or update the shared dedicated server. Players must be on the same version. */
+  async ensureServerInstalled({ log = () => {}, progress = () => {} } = {}) {
+    if (this.updating) return this.updating;
+    this.updating = (async () => {
+      const first = !fs.existsSync(this.exe());
+      if (first) await this.checkDisk();
+      const steamcmd = await ensureSteamCmd(this.steamcmdDir, log, { game: 'Rust', linux: true });
+      log(first ? 'Downloading the Rust dedicated server (about 5 GB on disk, one time only)...' : 'Checking for Rust server updates...');
+      const run = () => appUpdate(steamcmd, this.installDir, APP_ID, {
+        log,
+        validate: first,
+        onProgress: (percent, label) => progress(`Rust server: ${label}`, Math.round(percent), 100),
+      });
+      try {
+        await run();
+      } catch {
+        // SteamCMD updates itself on its first run and then exits; the second run installs.
+        log('SteamCMD updated itself; trying again...');
+        await run();
+      }
+    })().finally(() => {
+      this.updating = null;
+    });
+    return this.updating;
+  }
+
+  async checkDisk() {
+    let freeGb;
+    try {
+      const stat = await fsp.statfs(this.m.paths.root);
+      freeGb = (stat.bavail * stat.bsize) / 1024 ** 3;
+    } catch {
+      return; // unknown: let Steam report a full disk itself
+    }
+    if (freeGb < NEEDED_DISK_GB) throw new Error(`Rust needs about ${NEEDED_DISK_GB} GB of free space on this drive, and ${freeGb.toFixed(1)} GB is free.`);
+  }
+
+  /** Create a Rust server and install it in the background. */
+  async create({ name, worldSize, seed, settings = {}, friendsOnly = true, openPort = true, hostSteamId = null } = {}) {
+    if (!String(name || '').trim()) throw new Error('Give the server a name');
+    const size = whole(worldSize, MAP.min, MAP.max, MAP.default);
+    const host = hostSteamId ? this.hostAccounts().find((a) => a.steamId === hostSteamId) || (cfg.STEAM_ID.test(hostSteamId) ? { steamId: hostSteamId, name: '' } : null) : null;
+    const id = await this.m.createConfig(name, memoryForMap(size), { type: 'rust' });
+    await this.m.updateConfig(id, {
+      game: 'rust',
+      port: this.freePort(id),
+      packName: 'Rust',
+      eulaAccepted: true, // Rust has no separate server licence prompt
+      rust: {
+        worldSize: size,
+        seed: whole(seed, 0, MAX_SEED, randomSeed()),
+        maxPlayers: whole(settings.maxPlayers, 1, 200, 10),
+        friendsOnly: friendsOnly !== false,
+        openPort: openPort !== false,
+        listed: false,
+        host,
+        friends: host ? [host] : [],
+      },
+    });
+    this.writeSettings(id, { hostname: name, ...settings });
+    if (host) cfg.setUser(this.cfgDir(id), { ...host, group: 'owner' });
+    return this.beginSetup(id);
+  }
+
+  /** Continue an interrupted first-time setup without creating another server. */
+  async retrySetup(id) {
+    const config = this.m.readConfig(id);
+    if (config.game !== 'rust') throw new Error('This is not a Rust server');
+    if (config.installed) return this.m.describe(id);
+    if (this.m.installing.has(id)) throw new Error('Rust setup is already running');
+    return this.beginSetup(id);
+  }
+
+  beginSetup(id) {
+    this.m.installing.add(id);
+    this.m.emit('status', id, 'installing');
+    const lines = this.m.installLogs.get(id) || [];
+    this.m.installLogs.set(id, lines);
+    const log = (message) => {
+      lines.push({ text: message, stream: 'system', time: Date.now() });
+      this.m.emit('install', id, { message });
+    };
+    const progress = (label, done, total) => this.m.emit('install', id, { progress: { label, done, total } });
+    (async () => {
+      await this.ensureServerInstalled({ log, progress });
+      await this.m.updateConfig(id, { installed: true, installError: null });
+      log('Install complete. Press Start. The first start builds the map, which takes a few minutes.');
+    })()
+      .catch(async (err) => {
+        log(`Install failed: ${err.message}`);
+        await this.m.updateConfig(id, { installError: err.message }).catch(() => {});
+      })
+      .finally(() => {
+        this.m.installing.delete(id);
+        this.m.emit('status', id, 'stopped');
+        this.m.emit('changed');
+      });
+    return this.m.describe(id);
+  }
+
+  // ---------- starting ----------
+
+  /** Saves of the current map: [{ file, version }], newest version first. */
+  saves(id) {
+    const { worldSize, seed } = this.options(id);
+    return this.allSaves(id).filter((s) => s.worldSize === Number(worldSize) && s.seed === Number(seed));
+  }
+
+  /** Every saved map in the world folder, newest save format first. */
+  allSaves(id) {
+    let names = [];
+    try {
+      names = fs.readdirSync(this.worldDir(id));
+    } catch {
+      // no world yet
+    }
+    return names
+      .map((file) => ({ file, m: file.match(/^proceduralmap\.(\d+)\.(\d+)\.(\d+)\.sav$/) }))
+      .filter(({ m }) => m)
+      .map(({ file, m }) => ({ file, worldSize: Number(m[1]), seed: Number(m[2]), version: Number(m[3]) }))
+      .sort((a, b) => b.version - a.version);
+  }
+
+  buildArgs(id, rconPassword) {
+    const config = this.m.readConfig(id);
+    const { worldSize, seed, maxPlayers } = config.rust;
+    const port = Number(config.port);
+    // Paths are relative to the game folder, so a Windows user name with spaces
+    // or accents never ends up in Rust's start options.
+    const relative = (from, to) => path.relative(from, to).replace(/\\/g, '/');
+    return [
+      '-batchmode', '-nographics', '-noconsole',
+      '-logfile', relative(this.installDir, this.logFile(id)),
+      // If the app is closed by force, the server saves and stops by itself.
+      '-parent-pid', String(process.pid),
+      '+server.identity', relative(path.join(this.installDir, 'server'), this.worldDir(id)),
+      '+server.port', String(port),
+      '+server.queryport', String(port + 1),
+      '+server.worldsize', String(worldSize),
+      '+server.seed', String(seed),
+      '+server.maxplayers', String(maxPlayers),
+      // Commands are only taken from this PC, with a password made for this run.
+      '+rcon.web', '1',
+      '+rcon.ip', '127.0.0.1',
+      '+rcon.port', String(port + 2),
+      '+rcon.password', rconPassword,
+    ];
+  }
+
+  logFile(id) {
+    return path.join(this.m.serverDir(id), '.selfhost', 'rust.log');
+  }
+
+  /** Update the server so players on the latest version can join, then get it ready to run. */
+  async createProcess(id, { log = () => {}, progress = () => {} } = {}) {
+    const others = [...this.m.processes].some(([other, p]) => other !== id && p.child && this.m.readConfig(other).game === 'rust');
+    if (others) log('Another Rust server is running, so the update check is skipped this time.');
+    else {
+      try {
+        await this.ensureServerInstalled({ log, progress });
+      } catch (err) {
+        if (!fs.existsSync(this.exe())) throw err;
+        log(`Could not check for server updates (${err.message}); starting the installed version.`);
+      }
+    }
+    await fsp.mkdir(this.cfgDir(id), { recursive: true });
+    await fsp.mkdir(path.join(this.installDir, 'server'), { recursive: true });
+    const config = this.m.readConfig(id);
+    // The phone app link (Rust+) needs another open port, so it stays off unless the host set it up.
+    if (cfg.readServerCfg(this.serverCfg(id))['app.port'] === undefined) cfg.writeServerCfg(this.serverCfg(id), { 'app.port': '-1' });
+    const newWorld = !this.saves(id).length;
+    if (newWorld) await this.dropHalfBuiltMap(id);
+    const rconPassword = crypto.randomBytes(16).toString('hex');
+    return new RustProcess({
+      exe: this.exe(),
+      installDir: this.installDir,
+      args: this.buildArgs(id, rconPassword),
+      logFile: this.logFile(id),
+      port: Number(config.port),
+      rcon: { port: Number(config.port) + 2, password: rconPassword },
+      lastStartMs: config.lastStartMs || 0,
+      newWorld,
+    });
+  }
+
+  /** A start that was cut off can leave an unfinished map file. With no save yet, build it again. */
+  async dropHalfBuiltMap(id) {
+    const { worldSize, seed } = this.options(id);
+    const prefix = `proceduralmap.${worldSize}.${seed}.`;
+    for (const name of await fsp.readdir(this.worldDir(id)).catch(() => [])) {
+      if (name.startsWith(prefix)) await fsp.rm(path.join(this.worldDir(id), name), { force: true });
+    }
+  }
+
+  /** Connect a new process to the app: joining players, the router and the regular check. */
+  attach(id, proc, log) {
+    proc.on('joined', (player) => this.onJoined(id, player).catch((err) => log(`Could not check ${player.name}: ${err.message}`)));
+    proc.on('rejected', ({ name, reason }) => {
+      const why = explainRejection(reason);
+      if (why) log(`${name} could not join: ${why}`);
+    });
+    proc.on('status', (status) => {
+      if (status !== 'running') return;
+      this.noteVersion(id, log).catch(() => {});
+      clearInterval(this.timers.get(id));
+      const timer = setInterval(() => this.syncOnline(id).catch(() => {}), 20000);
+      if (timer.unref) timer.unref();
+      this.timers.set(id, timer);
+    });
+    proc.on('exit', () => {
+      clearInterval(this.timers.get(id));
+      this.timers.delete(id);
+      const connection = this.connections.get(id);
+      this.connections.delete(id);
+      if (connection) connection.stop().catch(() => {});
+      this.m.emit('rust', id);
+    });
+    this.connect(id, log);
+  }
+
+  /** Rust's monthly update starts a new map. Say so, or it looks like the world was lost. */
+  async noteVersion(id, log) {
+    const [latest] = this.saves(id);
+    if (!latest) return;
+    const before = this.options(id).saveVersion;
+    if (before && latest.version > before) log('This Rust update uses a new save format, so the server started on a fresh map. The big monthly Rust updates do this; nothing is wrong with your server.');
+    if (before !== latest.version) await this.setOptions(id, { saveVersion: latest.version });
+  }
+
+  // ---------- how friends connect ----------
+
+  connect(id, log = () => {}) {
+    const config = this.m.readConfig(id);
+    const port = Number(config.port);
+    const connection = new RustConnection({
+      id,
+      port,
+      // The second port only matters for the public server list.
+      extraPorts: config.rust.listed ? [port + 1] : [],
+      auto: config.rust.openPort !== false,
+      confirmedIp: config.rust.confirmedIp || null,
+      log,
+      onChange: () => this.m.emit('rust', id),
+    });
+    this.connections.set(id, connection);
+    connection.start().catch(() => {});
+    return connection;
+  }
+
+  /** Everything the "How friends join" card shows. */
+  async joinInfo(id) {
+    const config = this.m.readConfig(id);
+    const port = Number(config.port);
+    const connection = this.connections.get(id);
+    return {
+      port,
+      local: `localhost:${port}`,
+      lan: lanAddresses().map(({ adapter, address }) => ({ adapter, address: `${address}:${port}` })),
+      openPort: config.rust.openPort !== false,
+      listed: Boolean(config.rust.listed),
+      running: this.running(id),
+      connection: connection ? connection.state : null,
+      firewall: await firewallStatus(this.exe()),
+    };
+  }
+
+  /** Look at the router again, for example after opening the port by hand. */
+  async recheck(id) {
+    const connection = this.connections.get(id);
+    if (!connection) throw new Error('Start the server first');
+    await connection.check();
+    return this.joinInfo(id);
+  }
+
+  allowFirewall() {
+    if (!fs.existsSync(this.exe())) throw new Error('Wait until the Rust server is installed');
+    return allowThroughFirewall(this.exe());
+  }
+
+  // ---------- players ----------
+
+  playersFile(id) {
+    return path.join(this.m.serverDir(id), '.selfhost', 'rust-players.json');
+  }
+
+  /** Everyone who has joined: { steamId: { name, lastSeen } }. Rust locks its own player files while it runs. */
+  knownPlayers(id) {
+    try {
+      return JSON.parse(fs.readFileSync(this.playersFile(id), 'utf8'));
+    } catch {
+      return {};
+    }
+  }
+
+  remember(id, players) {
+    if (!players.length) return;
+    const known = this.knownPlayers(id);
+    for (const p of players) known[p.steamId] = { ...known[p.steamId], name: p.name || (known[p.steamId] || {}).name || '', lastSeen: Date.now() };
+    fs.mkdirSync(path.dirname(this.playersFile(id)), { recursive: true });
+    fs.writeFileSync(this.playersFile(id), JSON.stringify(known, null, 2));
+  }
+
+  /** The person at this PC is the host: they connect through "localhost" or this PC's own address. */
+  isThisPc(ip) {
+    return ip === '127.0.0.1' || ip === '::1' || lanAddresses().some((a) => a.address === ip);
+  }
+
+  isAllowed(id, steamId) {
+    const { friendsOnly, friends = [] } = this.options(id);
+    return friendsOnly === false || friends.some((f) => f.steamId === steamId);
+  }
+
+  async onJoined(id, player) {
+    if (player.ip && !isPrivate(player.ip)) {
+      const connection = this.connections.get(id);
+      if (connection && connection.confirm(player.ip)) await this.setOptions(id, { confirmedIp: connection.confirmedIp });
+    }
+    if (player.ip && this.isThisPc(player.ip)) await this.welcomeHost(id, player);
+    if (!this.isAllowed(id, player.steamId)) return this.turnAway(id, player);
+    this.remember(id, [player]);
+    const refused = this.refused.get(id);
+    if (refused && refused.delete(player.steamId)) this.m.emit('whitelist', id, this.whitelistStatus(id));
+  }
+
+  /** First time the host joins from this PC: put them on the list, and make them admin if nobody is yet. */
+  async welcomeHost(id, { steamId, name }) {
+    const options = this.options(id);
+    if (options.host) return;
+    const host = { steamId, name };
+    await this.setOptions(id, { host, friends: [...(options.friends || []).filter((f) => f.steamId !== steamId), host] });
+    if (!cfg.readUsers(this.cfgDir(id)).some((u) => u.group === 'owner')) {
+      await this.m.rcon(id, `ownerid ${steamId} ${cfg.quote(name, 60)} "EZ Host"`);
+      this.m.emit('console', id, { text: `${name} is playing on this PC, so they are now this server's admin. Reconnect once for it to work.`, stream: 'system' });
+    }
+    this.m.emit('whitelist', id, this.whitelistStatus(id));
+  }
+
+  async turnAway(id, { steamId, name }) {
+    if (!this.refused.has(id)) this.refused.set(id, new Map());
+    this.refused.get(id).set(steamId, { steamId, name, at: Date.now() });
+    this.m.emit('console', id, { text: `${name} tried to join and is not on your friends list. Open Players to let them in.`, stream: 'system' });
+    this.m.emit('whitelist', id, { ...this.whitelistStatus(id), justRefused: name });
+    await this.m.rcon(id, `kick ${steamId} "This server is for friends only. Ask the host to add you."`);
+  }
+
+  /** Who is online, from the server itself. Also catches anyone the console line was missed for. */
+  async syncOnline(id) {
+    const proc = this.m.processes.get(id);
+    const list = this.parsePlayers(await this.m.rcon(id, 'playerlist'));
+    if (!proc) return [];
+    const before = new Set(proc.roster.keys());
+    proc.setRoster(list);
+    for (const p of list) if (!before.has(p.steamId) || !this.isAllowed(id, p.steamId)) await this.onJoined(id, p);
+    this.remember(id, list.filter((p) => this.isAllowed(id, p.steamId)));
+    return [...proc.players];
+  }
+
+  parsePlayers(text) {
+    let rows;
+    try {
+      rows = JSON.parse(text);
+    } catch {
+      throw new Error('The server gave an unexpected answer');
+    }
+    return rows.filter((r) => cfg.STEAM_ID.test(String(r.SteamID))).map((r) => ({
+      steamId: String(r.SteamID),
+      name: String(r.DisplayName || ''),
+      ip: String(r.Address || '').replace(/:\d+$/, ''),
+      ping: Number(r.Ping) || 0,
+      health: Math.round(Number(r.Health) || 0),
+      connectedSeconds: Number(r.ConnectedSeconds) || 0,
+    }));
+  }
+
+  listPlayers(id) {
+    const proc = this.m.processes.get(id);
+    const roster = (proc && proc.child && proc.roster) || new Map();
+    const users = cfg.readUsers(this.cfgDir(id));
+    const known = this.knownPlayers(id);
+    const { friends = [], host } = this.options(id);
+    const ids = new Set([...roster.keys(), ...Object.keys(known), ...friends.map((f) => f.steamId), ...users.map((u) => u.steamId)]);
+    const group = (steamId) => (users.find((u) => u.steamId === steamId && u.group !== 'banned') || {}).group || null;
+    return [...ids].map((steamId) => {
+      const live = roster.get(steamId);
+      const friend = friends.find((f) => f.steamId === steamId);
+      const role = group(steamId);
+      return {
+        uuid: `rust:${steamId}`,
+        steamId,
+        name: (live && live.name) || (known[steamId] || {}).name || (friend && friend.name) || (users.find((u) => u.steamId === steamId) || {}).name || steamId,
+        online: Boolean(live),
+        op: role === 'owner',
+        role,
+        banned: users.some((u) => u.steamId === steamId && u.group === 'banned'),
+        whitelisted: Boolean(friend),
+        isHost: Boolean(host && host.steamId === steamId),
+        lastPlayed: (known[steamId] || {}).lastSeen || null,
+        hasData: false,
+        ping: live ? live.ping : null,
+        health: live ? live.health : null,
+        connectedSeconds: live ? live.connectedSeconds : null,
+      };
+    }).sort((a, b) => b.online - a.online || (b.lastPlayed || 0) - (a.lastPlayed || 0) || a.name.localeCompare(b.name));
+  }
+
+  async playerAction(id, player, action, args = {}) {
+    const steamId = String(player).replace(/^rust:/, '');
+    if (!cfg.STEAM_ID.test(steamId)) throw new Error('Player not found');
+    const found = this.listPlayers(id).find((p) => p.steamId === steamId);
+    const name = (found && found.name) || steamId;
+    const live = this.m.isRunning(id);
+    const target = () => {
+      const other = String(args.target || '').replace(/^rust:/, '');
+      if (!cfg.STEAM_ID.test(other)) throw new Error('Choose the other player');
+      return other;
+    };
+    const change = async (group, commands) => {
+      if (this.running(id) && !live) throw new Error('Wait until the server has finished starting');
+      if (!live) return cfg.setUser(this.cfgDir(id), { steamId, name, group });
+      const out = [];
+      for (const command of commands) out.push(await this.m.rcon(id, command));
+      return out.join('\n');
+    };
+    const label = cfg.quote(name, 60);
+    switch (action) {
+      case 'op': return change('owner', [`removemoderator ${steamId}`, `ownerid ${steamId} ${label} "EZ Host"`]);
+      case 'moderator': return change('moderator', [`removeowner ${steamId}`, `moderatorid ${steamId} ${label} "EZ Host"`]);
+      case 'deop': return change(null, [`removeowner ${steamId}`, `removemoderator ${steamId}`]);
+      // Rust only keeps bans in memory until it writes its settings, so do that right away. "banid" also kicks.
+      case 'ban': return change('banned', [`banid ${steamId} ${label} "Banned by the host"`, 'server.writecfg']);
+      case 'pardon': return change(null, [`unban ${steamId}`, 'server.writecfg']);
+      default:
+    }
+    if (!live) throw new Error('Start the server first');
+    if (!found || !found.online) throw new Error(`${name} needs to be online for that`);
+    switch (action) {
+      case 'kick': return this.m.rcon(id, `kick ${steamId} "Kicked by the host"`);
+      case 'kill': return this.m.rcon(id, `killplayer ${steamId}`);
+      case 'tp-to': return this.m.rcon(id, `teleport ${steamId} ${target()}`);
+      case 'tp-from': return this.m.rcon(id, `teleport ${target()} ${steamId}`);
+      case 'give': {
+        const item = this.items().find((i) => i.id === String(args.item || '').trim());
+        if (!item) throw new Error('Pick an item from the list');
+        const count = whole(args.count, 1, 100000, 1);
+        const out = await this.m.rcon(id, `inventory.giveto ${steamId} ${item.id} ${count}`);
+        if (/Couldn't|Invalid/i.test(out)) throw new Error(out);
+        return out;
+      }
+      default:
+        throw new Error('That action is not available in Rust');
+    }
+  }
+
+  /** Items that can be given, from the server's own files: [{ id, name, mod }]. */
+  items() {
+    if (this.itemCache) return this.itemCache;
+    const dir = path.join(this.installDir, 'Bundles', 'items');
+    const out = [];
+    for (const file of fs.existsSync(dir) ? fs.readdirSync(dir) : []) {
+      if (!file.endsWith('.json')) continue;
+      try {
+        const item = JSON.parse(fs.readFileSync(path.join(dir, file), 'utf8'));
+        if (item.shortname && item.Name) out.push({ id: item.shortname, name: item.Name, mod: item.Category || null });
+      } catch {
+        // one unreadable item must not hide the rest
+      }
+    }
+    if (out.length) this.itemCache = out.sort((a, b) => a.name.localeCompare(b.name));
+    return out;
+  }
+
+  // ---------- friends list (Rust has no whitelist of its own, so the app does it) ----------
+
+  whitelistStatus(id) {
+    const { friendsOnly, friends = [], host } = this.options(id);
+    const listed = new Set(friends.map((f) => f.steamId));
+    const known = this.knownPlayers(id);
+    return {
+      game: 'rust',
+      enabled: friendsOnly !== false,
+      players: friends.map((f) => ({ uuid: `rust:${f.steamId}`, steamId: f.steamId, name: (known[f.steamId] || {}).name || f.name || f.steamId, isHost: Boolean(host && host.steamId === f.steamId) })),
+      refused: [...(this.refused.get(id) || new Map()).values()].filter((r) => !listed.has(r.steamId)).map(({ steamId, name }) => ({ steamId, name })),
+    };
+  }
+
+  async setWhitelistEnabled(id, enabled) {
+    await this.setOptions(id, { friendsOnly: Boolean(enabled) });
+    if (enabled && this.m.isRunning(id)) await this.syncOnline(id);
+  }
+
+  /** Add someone by Steam profile link or ID, or from the "tried to join" list. */
+  async whitelistAdd(id, input) {
+    const waiting = this.refused.get(id) || new Map();
+    const account = waiting.get(String(input).trim()) || (await findAccount(input));
+    const { steamId, name } = account;
+    const { friends = [] } = this.options(id);
+    await this.setOptions(id, { friends: [...friends.filter((f) => f.steamId !== steamId), { steamId, name }] });
+    waiting.delete(steamId);
+    return { steamId, name };
+  }
+
+  async whitelistRemove(id, input) {
+    const steamId = String(input).replace(/^rust:/, '');
+    const { friends = [] } = this.options(id);
+    await this.setOptions(id, { friends: friends.filter((f) => f.steamId !== steamId) });
+    if (this.m.isRunning(id)) await this.syncOnline(id);
+  }
+
+  denyJoiner(id, steamId) {
+    const waiting = this.refused.get(id);
+    if (waiting) waiting.delete(String(steamId));
+  }
+
+  // ---------- actions for everyone ----------
+
+  async serverAction(id, action, args = {}) {
+    if (!this.m.isRunning(id)) throw new Error('Start the server first');
+    switch (action) {
+      case 'message': {
+        const text = cfg.plain(args.text, 200);
+        if (!text) throw new Error('Type a message');
+        return this.m.rcon(id, `say ${text}`);
+      }
+      case 'save': return this.m.rcon(id, 'server.save');
+      case 'day': return this.m.rcon(id, 'env.time 9');
+      case 'night': return this.m.rcon(id, 'env.time 21');
+      default: throw new Error('Unknown action');
+    }
+  }
+
+  async framerate(id) {
+    try {
+      return Math.round(Number(JSON.parse(await this.m.rcon(id, 'serverinfo')).Framerate)) || null;
+    } catch {
+      return null;
+    }
+  }
+
+  // ---------- settings ----------
+
+  settings(id) {
+    const config = this.m.readConfig(id);
+    const file = cfg.readServerCfg(this.serverCfg(id));
+    const mode = file['server.gamemode'] || 'vanilla';
+    return {
+      hostname: file['server.hostname'] || config.name,
+      description: (file['server.description'] || '').replace(/\\n/g, '\n'),
+      maxPlayers: config.rust.maxPlayers,
+      pve: onOff(file['server.pve'], false),
+      decay: file['decay.scale'] === undefined || Number(file['decay.scale']) > 0,
+      radiation: onOff(file['server.radiation'], true),
+      events: onOff(file['server.events'], true),
+      gameMode: mode,
+      port: Number(config.port),
+      openPort: config.rust.openPort !== false,
+      listed: Boolean(config.rust.listed),
+      worldSize: config.rust.worldSize,
+      seed: config.rust.seed,
+      hasWorld: this.saves(id).length > 0,
+    };
+  }
+
+  /** Write the settings Rust reads from server.cfg. Returns what was changed (null: back to the default). */
+  writeSettings(id, values) {
+    const patch = {};
+    if (typeof values.hostname === 'string' && cfg.plain(values.hostname)) patch['server.hostname'] = cfg.plain(values.hostname, 64);
+    if (typeof values.description === 'string') patch['server.description'] = values.description.trim() ? values.description.trim().split(/\r?\n/).map((l) => cfg.plain(l, 1000)).join('\\n').slice(0, 1000).replace(/\\$/, '') : null;
+    if (typeof values.pve === 'boolean') patch['server.pve'] = String(values.pve);
+    if (typeof values.decay === 'boolean') {
+      // Without decay, upkeep would still use up materials, so both go together.
+      patch['decay.scale'] = values.decay ? null : '0';
+      patch['decay.upkeep'] = values.decay ? null : 'false';
+    }
+    if (typeof values.radiation === 'boolean') patch['server.radiation'] = String(values.radiation);
+    if (typeof values.events === 'boolean') patch['server.events'] = String(values.events);
+    if (GAME_MODES.includes(values.gameMode)) patch['server.gamemode'] = values.gameMode === 'vanilla' ? null : values.gameMode;
+    if (Object.keys(patch).length) cfg.writeServerCfg(this.serverCfg(id), patch);
+    return patch;
+  }
+
+  /** Save settings. Most take effect at once on a running server; `needsRestart` says when one does not. */
+  async saveSettings(id, values = {}) {
+    if (this.running(id) && !this.m.isRunning(id)) throw new Error('Wait until the server has finished starting');
+    const before = this.settings(id);
+    const port = whole(values.port, 1024, 65000, before.port);
+    if (port !== before.port) {
+      const clash = this.m.list().find((s) => s.id !== id && s.game === 'rust' && Math.abs(Number(s.port) - port) < 3);
+      if (clash) throw new Error(`"${clash.name}" already uses a port that close. Pick one at least 3 apart.`);
+      await this.m.updateConfig(id, { port });
+    }
+    const patch = this.writeSettings(id, values);
+    const maxPlayers = whole(values.maxPlayers, 1, 200, before.maxPlayers);
+    await this.setOptions(id, {
+      maxPlayers,
+      ...(typeof values.openPort === 'boolean' ? { openPort: values.openPort } : {}),
+      ...(typeof values.listed === 'boolean' ? { listed: values.listed } : {}),
+    });
+    if (patch['server.hostname']) await this.m.updateConfig(id, { name: patch['server.hostname'] });
+    const after = this.settings(id);
+    if (!this.m.isRunning(id)) return after;
+    for (const [name, value] of Object.entries({ ...patch, 'server.maxplayers': String(maxPlayers) })) {
+      if (name === 'server.gamemode') continue; // only read while starting
+      await this.m.rcon(id, `${name} ${cfg.setting(value ?? DEFAULTS[name])}`);
+    }
+    return { ...after, needsRestart: ['port', 'gameMode', 'openPort', 'listed'].some((key) => after[key] !== before[key]) };
+  }
+
+  /** Start over on a new map ("wipe"). Makes a backup first, so it can be undone. */
+  /**
+   * A backup holds the world, but the map size and seed live in the app's own
+   * settings. Rust starts a new map when they differ, so take them from the save.
+   */
+  async afterRestore(id) {
+    const [save] = this.allSaves(id);
+    if (!save || this.saves(id).length) return;
+    await this.setOptions(id, { worldSize: save.worldSize, seed: save.seed, saveVersion: save.version });
+    await this.m.updateConfig(id, { memoryMb: memoryForMap(save.worldSize), lastStartMs: 0 });
+  }
+
+  async newWorld(id, { worldSize, seed, resetBlueprints = false } = {}) {
+    if (this.running(id)) throw new Error('Stop the server before starting a new map');
+    const config = this.m.readConfig(id);
+    const size = whole(worldSize, MAP.min, MAP.max, config.rust.worldSize);
+    if (this.saves(id).length) await this.m.createBackup(id, 'Before starting a new map');
+    for (const name of await fsp.readdir(this.worldDir(id)).catch(() => [])) {
+      if (WORLD_FILES.test(name) || (resetBlueprints && BLUEPRINT_FILES.test(name))) await fsp.rm(path.join(this.worldDir(id), name), { force: true });
+    }
+    await this.setOptions(id, { worldSize: size, seed: whole(seed, 0, MAX_SEED, randomSeed()), saveVersion: null });
+    await this.m.updateConfig(id, { memoryMb: memoryForMap(size), lastStartMs: 0 });
+    await this.m.audit(id, 'Started a new Rust map', { worldSize: size, resetBlueprints: Boolean(resetBlueprints) });
+    return this.settings(id);
+  }
+
+  /** The app is closing: give the ports back to the router. */
+  async stopAll() {
+    await Promise.all([...this.connections.values()].map((c) => c.stop().catch(() => {})));
+    this.connections.clear();
+  }
+}
+
+module.exports = { RustGame, APP_ID, MAP, GAME_MODES, memoryForMap, explainRejection };

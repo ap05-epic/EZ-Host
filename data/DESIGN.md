@@ -12,7 +12,7 @@ If a CSS file disagrees with this document, the CSS wins and this file gets upda
 - **Readable first, style second.** Body text stays plain, high-contrast Barlow. Brackets, glow, uppercase and mono labels go on edges, headings and accents only.
 - **One main action per screen.** Each screen leads with a status card and one primary (filled) button. Everything else is outline or ghost.
 - **No console needed.** Every common action is a button or a right-click menu item. Errors say what to do next, in plain language.
-- **Every new screen works in all three themes and both games.** Use the tokens below, never raw hex in components. Minecraft-only UI must be hidden in the Zomboid section (`html[data-game="zomboid"]`), and Zomboid-only UI uses `.zb-only`.
+- **Every new screen works in all three themes and every game.** Use the tokens below, never raw hex in components. Minecraft-only UI must be hidden in the other sections (`html[data-game="zomboid"]`, `html[data-game="rust"]`). Zomboid-only UI uses `.zb-only`, and Rust-only UI uses `.rust-only`.
 
 ## Customization (App settings → Look)
 Each choice is a data attribute on `<html>`. `theme-boot.js` sets them before the first paint, so the wrong theme never flashes.

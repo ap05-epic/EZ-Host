@@ -60,6 +60,8 @@ const CHANNEL_PERMISSION = {
   'minecraft:versions': 'server',
   'zomboid:localConfigs': 'server', 'servers:createZomboid': 'settings', 'servers:retryZomboidSetup': 'settings', 'zomboid:settings': 'settings', 'zomboid:saveSettings': 'settings',
   'zomboid:collections': 'server', 'zomboid:previewCollection': 'server', 'zomboid:installCollection': 'settings', 'zomboid:sandbox': 'settings', 'zomboid:items': 'players', 'zomboid:presets': 'server', 'zomboid:applyPreset': 'settings', 'zomboid:vehicles': 'players', 'zomboid:perks': 'players', 'zomboid:mapInfo': 'server', 'zomboid:mapTile': 'server', 'zomboid:positions': 'players', 'zomboid:serverAction': 'tools', 'zomboid:serverOptions': 'settings', 'zomboid:saveServerOptions': 'settings', 'zomboid:saveSandbox': 'settings',
+  'rust:hostAccounts': 'settings', 'servers:createRust': 'settings', 'servers:retryRustSetup': 'settings', 'rust:joinInfo': 'server', 'rust:recheck': 'server', 'rust:allowFirewall': 'settings',
+  'rust:settings': 'settings', 'rust:saveSettings': 'settings', 'rust:newWorld': 'settings', 'rust:items': 'players', 'rust:serverAction': 'tools',
   'settings:app': 'server', 'settings:setApp': 'settings',
   'mods:overview': 'server', 'mods:setEnabled': 'settings',
   'perf:advice': 'server', 'perf:applySettings': 'settings', 'perf:installMods': 'settings', 'servers:setMemory': 'settings',
@@ -436,6 +438,17 @@ function registerIpc() {
   handle('zomboid:serverOptions', (id) => manager.zomboid.serverOptions(id));
   handle('zomboid:saveServerOptions', (id, values) => manager.zomboid.saveServerOptions(id, values || {}));
   handle('zomboid:saveSandbox', (id, values) => manager.zomboid.saveSandbox(id, values || {}));
+  handle('rust:hostAccounts', () => manager.rust.hostAccounts());
+  handle('servers:createRust', (opts) => manager.rust.create(opts || {}));
+  handle('servers:retryRustSetup', (id) => manager.rust.retrySetup(id));
+  handle('rust:joinInfo', (id) => manager.rust.joinInfo(id));
+  handle('rust:recheck', (id) => manager.rust.recheck(id));
+  handle('rust:allowFirewall', () => manager.rust.allowFirewall());
+  handle('rust:settings', (id) => manager.rust.settings(id));
+  handle('rust:saveSettings', (id, values) => manager.rust.saveSettings(id, values || {}));
+  handle('rust:newWorld', (id, options) => manager.rust.newWorld(id, options || {}));
+  handle('rust:items', () => manager.rust.items());
+  handle('rust:serverAction', (id, action, args) => manager.rust.serverAction(id, action, args || {}));
   handle('settings:app', () => manager.appSettings());
   handle('settings:setApp', async (patch) => {
     const next = await manager.setAppSettings(patch || {});
@@ -538,9 +551,10 @@ function registerIpc() {
   manager.on('status', (id, status) => {
     send('server:status', id, status);
     const server = manager.describe(id);
-    if (status === 'running') notify('start', `${server.name} is online`, 'The Minecraft server has started.');
+    const game = { zomboid: 'Project Zomboid', rust: 'Rust' }[server.game] || 'Minecraft';
+    if (status === 'running') notify('start', `${server.name} is online`, `The ${game} server has started.`);
     else if (status === 'stopped' && server.crashed) notify('crash', `${server.name} stopped unexpectedly`, 'Automatic restart is being attempted. Check the console if it does not recover.');
-    else if (status === 'stopped') notify('stop', `${server.name} is offline`, 'The Minecraft server has stopped.');
+    else if (status === 'stopped') notify('stop', `${server.name} is offline`, `The ${game} server has stopped.`);
     if (status === 'stopped') manager.audit(id, server.crashed ? 'Server crashed' : 'Server stopped', { crashed: server.crashed }).catch(() => {});
     if (status === 'running') manager.audit(id, 'Server started').catch(() => {});
   });
@@ -553,6 +567,7 @@ function registerIpc() {
   manager.on('whitelist', (id, state) => send('server:whitelist', id, state));
   manager.on('backup', (id, state) => send('server:backup', id, state));
   manager.on('mods', (id) => send('server:mods', id));
+  manager.on('rust', (id) => send('server:rust', id));
   manager.on('task', (id, state) => send('server:task', id, state));
   manager.on('attention', (id, state) => {
     send('server:attention', id, state);

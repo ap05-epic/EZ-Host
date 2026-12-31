@@ -36,11 +36,14 @@ const state = {
   collections: null, // promise of the host's Workshop collections
   rules: null, // world rules of the open Zomboid server
   ruleEdits: {},
+  rustNew: null, // choices on the new Rust server page
+  rustJoin: {}, // server id -> how friends connect to it
 };
 
 const MAX_CONSOLE_LINES = 2000;
 const LOADER_NAMES = { fabric: 'Fabric', forge: 'Forge', neoforge: 'NeoForge', quilt: 'Quilt', vanilla: 'Vanilla' };
 const INSTALL_STEPS = ['Download mods', 'Install Java', 'Install mod loader', 'Ready'];
+const RUST_INSTALL_STEPS = ['Get Steam\'s download tool', 'Download the Rust server', 'Ready'];
 
 // ---------- helpers ----------
 
@@ -131,7 +134,7 @@ function copyButton(text) {
 }
 
 function showView(name) {
-  for (const v of ['empty', 'new', 'zbnew', 'details', 'server']) $(`view-${v}`).classList.toggle('hidden', v !== name);
+  for (const v of ['empty', 'new', 'zbnew', 'rustnew', 'details', 'server']) $(`view-${v}`).classList.toggle('hidden', v !== name);
   $('main').scrollTop = 0;
 }
 
@@ -219,7 +222,14 @@ const GAME_TEXT = {
     title: 'Host a Project Zomboid server',
     text: 'Make a new dedicated server with its own world rules, map and Workshop mods (or a collection you made or favourited). Friends join from anywhere with the address it gives you.',
   },
+  rust: {
+    button: '+ New Rust server',
+    title: 'Host a Rust server',
+    text: 'Make a private island for you and your friends, with your own map and rules. It runs on this PC for free, and the app helps your router let your friends in.',
+  },
 };
+/** The picture for games without their own server icon. */
+const GAME_GLYPH = { zomboid: '☣', rust: '⚒' };
 
 /** Switch the sidebar to one game's section. `route` opens one of its servers (or its start page). */
 function setGame(game, { route = true } = {}) {
@@ -245,7 +255,7 @@ function setGame(game, { route = true } = {}) {
 
 function renderServerList() {
   renderStrip();
-  for (const g of ['minecraft', 'zomboid']) {
+  for (const g of Object.keys(GAME_TEXT)) {
     const n = state.servers.filter((s) => gameOf(s) === g).length;
     $(`count-${g}`).textContent = n ? String(n) : '';
   }
@@ -257,7 +267,7 @@ function renderServerList() {
         oncontextmenu: (e) => openMenu(e, s.id),
         title: 'Right-click for more options',
       },
-        s.game === 'zomboid' ? el('div', { class: 'icon-fallback zb-head' }, '☣') : icon(s.source && (s.source.iconUrl || (s.source.type === 'vanilla' ? 'icon.svg' : null))),
+        GAME_GLYPH[s.game] ? el('div', { class: 'icon-fallback zb-head' }, GAME_GLYPH[s.game]) : icon(s.source && (s.source.iconUrl || (s.source.type === 'vanilla' ? 'icon.svg' : null))),
         el('div', { class: 'grow' },
           el('div', { class: 'name' }, s.name),
           el('div', { class: 'sub' }, statusWord(s))
@@ -321,6 +331,7 @@ function openNewServer() {
   renderServerList();
   document.documentElement.dataset.game = state.game;
   if (state.game === 'zomboid') return openZomboidNew();
+  if (state.game === 'rust') return openRustNew();
   showView('new');
   selectSource(state.source);
 }
@@ -943,11 +954,12 @@ function renderServer(s) {
   $('srv-icon').src = (s.source && s.source.iconUrl) || 'icon.svg';
   const parts = [];
   if (s.game === 'zomboid') parts.push('Project Zomboid', s.packName && s.packName !== 'Project Zomboid' ? s.packName : null);
+  else if (s.game === 'rust') parts.push('Rust', `map size ${s.rust.worldSize}`, `seed ${s.rust.seed}`);
   else if (s.loader === 'vanilla') parts.push('No mods');
   else if (s.packName) parts.push(`${s.packName} ${s.packVersion || ''}`.trim());
   if (s.minecraft) parts.push(`Minecraft ${s.minecraft}`);
   if (s.loader && s.loader !== 'vanilla') parts.push(loaderName(s.loader, s.loaderVersion));
-  parts.push(`${formatMb(s.memoryMb)} memory`);
+  parts.push(`${s.game === 'rust' ? 'about ' : ''}${formatMb(s.memoryMb)} memory`);
   $('srv-meta').textContent = parts.filter(Boolean).join(' · ');
   renderStatus(s);
   $('share-card').classList.toggle('hidden', !s.installed);
@@ -965,6 +977,7 @@ function renderStatus(s) {
   if (s.status === 'installing') {
     help = s.game === 'zomboid'
       ? 'Finishing Project Zomboid setup. The first install downloads the dedicated server and creates its world settings.'
+      : s.game === 'rust' ? 'Getting the Rust server from Steam. The first one is a big download (about 5 GB); after that, new servers are ready in seconds.'
       : 'Setting everything up. Big modpacks can take a few minutes.';
   } else if (s.installError) {
     problem = true;
@@ -974,9 +987,13 @@ function renderStatus(s) {
     help = hasPermission('settings')
       ? 'Project Zomboid setup did not finish. Continue setup to resume it; existing server files and world settings will be kept.'
       : 'Project Zomboid setup did not finish. Ask the host to continue setup before starting the server.';
+  } else if (s.game === 'rust' && !s.installed) {
+    help = 'Rust setup did not finish. Continue setup to resume it.';
   } else if (s.status === 'starting') {
     const startup = state.startup[s.id];
-    help = s.game === 'zomboid'
+    help = s.game === 'rust'
+      ? 'The first start builds your map and takes a few minutes. Later starts are faster. Console shows the latest details.'
+      : s.game === 'zomboid'
       ? `${(startup && startup.label) || 'Starting the Project Zomboid server'}. With many mods this can take several minutes; Console shows the latest details.`
       : startup
         ? `${startup.label || 'Starting Minecraft server'}. Large Forge packs can take several minutes; Console shows the latest details.`
@@ -1006,7 +1023,7 @@ function renderStatus(s) {
   $('status-help').textContent = help;
 
   const live = ['starting', 'running', 'stopping'].includes(s.status);
-  const canResumeZomboidSetup = s.game === 'zomboid' && !s.installed && s.status !== 'installing' && !live;
+  const canResumeZomboidSetup = Boolean(GAME_GLYPH[s.game]) && !s.installed && s.status !== 'installing' && !live;
   const startButton = $('srv-start');
   startButton.classList.toggle('hidden', live || s.status === 'installing');
   startButton.textContent = canResumeZomboidSetup
@@ -1016,10 +1033,11 @@ function renderStatus(s) {
   startButton.disabled = s.status === 'installing'
     || (canResumeZomboidSetup ? !hasPermission('settings') : !s.installed);
   startButton.title = canResumeZomboidSetup && !hasPermission('settings')
-    ? 'Ask the host to finish Project Zomboid setup'
+    ? 'Ask the host to finish setup'
     : '';
   $('srv-stop').disabled = s.status === 'stopping';
   $('command-input').disabled = !live;
+  $('command-input').placeholder = `Server command, e.g. say hello or ${s.game === 'rust' ? 'status' : 'op YourName'}`;
 
   $('install-progress').classList.toggle('hidden', s.status !== 'installing');
   if (s.status === 'installing') renderInstall(s.id);
@@ -1033,15 +1051,18 @@ function renderStatus(s) {
 
 function renderStartup(id) {
   const zb = current() && current().game === 'zomboid';
-  const info = state.startup[id] || { label: zb ? 'Starting the Project Zomboid server' : 'Starting Minecraft server', startedAt: Date.now() };
+  const starting = zb ? 'Starting the Project Zomboid server' : isRust() ? 'Starting the Rust server' : 'Starting Minecraft server';
+  const info = state.startup[id] || { label: starting, startedAt: Date.now() };
   const bar = $('startup-progress-bar');
   const label = $('startup-label');
   const elapsed = $('startup-elapsed');
   if (!bar || !label || !elapsed) return;
-  label.textContent = info.label || (zb ? 'Starting the Project Zomboid server' : 'Starting Minecraft server');
+  label.textContent = info.label || starting;
   const seconds = Math.max(0, Math.floor((Date.now() - (info.startedAt || Date.now())) / 1000));
   elapsed.textContent = `${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}`;
-  $('startup-guidance').textContent = seconds >= 300
+  $('startup-guidance').textContent = isRust()
+    ? (seconds >= 900 ? 'This is taking longer than usual. Check Console for errors.' : 'You can keep using this PC. Friends can join once it says Running.')
+    : seconds >= 300
     ? 'This is taking a while. Check Console for errors or a stalled download; the elapsed time and current phase are shown above.'
     : zb ? 'With many Workshop mods this can take several minutes. Check Console for details.'
     : 'Large Forge packs can take several minutes. Check Console for detailed startup output.';
@@ -1064,6 +1085,7 @@ function renderStartup(id) {
 /** Map install messages to the four friendly steps. */
 function noteInstallMessage(id, message) {
   const info = state.install[id] || (state.install[id] = { step: 0 });
+  if (/Checking for Rust server updates/.test(message)) info.step = Math.max(info.step, 1);
   if (/Java/.test(message)) info.step = Math.max(info.step, 1);
   if (/(Fabric|Quilt|Forge|NeoForge) .*(installer|launcher)|Installing (Forge|NeoForge|Quilt)|Minecraft .* server\.\.\./.test(message)) info.step = Math.max(info.step, 2);
   if (/Install complete/.test(message)) info.step = 3;
@@ -1072,7 +1094,7 @@ function noteInstallMessage(id, message) {
 function renderInstall(id) {
   const info = state.install[id] || { step: 0 };
   $('install-steps').replaceChildren(
-    ...INSTALL_STEPS.map((label, i) => el('li', { class: i < info.step ? 'done' : i === info.step ? 'active' : '' }, label))
+    ...(isRust() ? RUST_INSTALL_STEPS : INSTALL_STEPS).map((label, i) => el('li', { class: i < info.step ? 'done' : i === info.step ? 'active' : '' }, label))
   );
   const bar = $('progress-bar');
   if (info.total) {
@@ -1091,6 +1113,7 @@ function renderInstall(id) {
 // ---------- share with friends ----------
 
 async function loadShare(id) {
+  if (isRust()) return loadRustJoin(id);
   const info = await attempt(() => api.joinInfo(id));
   if (!info || id !== state.selectedId) return;
   state.join[id] = info;
@@ -1126,6 +1149,7 @@ function renderZomboidJoin() {
 function renderOnlineBox() {
   const s = current();
   if (!s) return;
+  if (s.game === 'rust') return renderRustOnline();
   renderZomboidJoin();
   const p = state.playit;
   const t = state.tunnels[s.id] || {};
@@ -1200,6 +1224,7 @@ const headUrl = (uuid, size = 64) => `https://mc-heads.net/avatar/${uuid}/${size
 
 /** A player head with a crown for OPs and a red dot for banned players. */
 function headEl(idOrName, size, { op = false, banned = false } = {}) {
+  if (String(idOrName).startsWith('rust:')) return rustHead(size, { op, banned });
   // Zomboid players have no Minecraft skin; show a plain badge instead.
   if (String(idOrName).startsWith('zomboid:')) {
     const wrap = el('span', { class: 'head-wrap', title: op ? 'Admin' : banned ? 'Banned' : null }, el('span', { class: 'icon-fallback zb-head' }, '☣'));
@@ -1240,6 +1265,9 @@ async function loadWhitelist() {
 function renderWhitelist(wl) {
   const s = current();
   if (!s) return;
+  // A Minecraft name has at most 16 letters; a Steam profile link is much longer.
+  $('wl-name').maxLength = wl.game === 'rust' ? 200 : 16;
+  if (wl.game === 'rust') return renderRustWhitelist(wl);
   $('wl-enabled').checked = wl.enabled;
   $('wl-switch-label').textContent = wl.enabled ? 'Whitelist on' : 'Whitelist off';
   $('wl-name').placeholder = wl.needsPassword ? 'Zomboid username' : 'Minecraft username';
@@ -1281,6 +1309,7 @@ function renderWhitelist(wl) {
 
 async function addToWhitelist(name) {
   const id = state.selectedId;
+  if (isRust()) return addRustFriend(name);
   if ((current() && current().game === 'zomboid')) {
     const result = await attempt(() => api.whitelistAdd(id, name));
     if (!result) return false;
@@ -1718,6 +1747,11 @@ function showZomboidPlayer(uuid) {
 
 async function showPlayer(uuid, { quiet = false } = {}) {
   if ((current() && current().game === 'zomboid')) return showZomboidPlayer(uuid);
+  if (isRust()) {
+    // Refresh health and ping while the tab is open.
+    if (quiet) state.playerList = (await attempt(() => api.listPlayers(state.selectedId))) || state.playerList;
+    return showRustPlayer(uuid, { quiet });
+  }
   state.playerUuid = uuid;
   document.querySelectorAll('#player-list li').forEach((li, i) => li.classList.toggle('active', state.playerList[i] && state.playerList[i].uuid === uuid));
   const id = state.selectedId;
@@ -1855,6 +1889,7 @@ function openZomboidPlayerMenu(event, player) {
 
 async function openPlayerMenu(event, player) {
   if ((current() && current().game === 'zomboid')) return openZomboidPlayerMenu(event, player);
+  if (isRust()) return openRustPlayerMenu(event, player);
   event.preventDefault();
   closeMenu();
   const s = current();
@@ -2678,10 +2713,10 @@ async function updateMetrics() {
   if (!m || !document.getElementById('metrics-grid')) return;
   const rows = [
     ['CPU', m.cpuPercent == null ? '—' : `${m.cpuPercent.toFixed(1)}%`],
-    [current()?.game === 'zomboid' ? 'Server memory' : 'Java memory', m.memoryUsedMb == null ? '—' : `${formatMb(m.memoryUsedMb)} / ${formatMb(current()?.memoryMb || 0)}`],
+    [current()?.game ? 'Server memory' : 'Java memory', m.memoryUsedMb == null ? '—' : `${formatMb(m.memoryUsedMb)}${isRust() ? '' : ` / ${formatMb(current()?.memoryMb || 0)}`}`],
     ['Host memory', `${formatMb(m.systemMemoryUsedMb)} / ${formatMb(m.systemMemoryMb)}`],
     ['Players', `${m.playerCount} / ${m.maxPlayers || '—'}`],
-    ['Tick rate', m.tps == null ? 'Unavailable' : `${m.tps.toFixed(1)} TPS${m.msPerTick != null ? ` · ${m.msPerTick} ms per tick` : ''}`],
+    isRust() ? ['Server speed', m.fps == null ? '—' : `${m.fps} FPS`] : ['Tick rate', m.tps == null ? 'Unavailable' : `${m.tps.toFixed(1)} TPS${m.msPerTick != null ? ` · ${m.msPerTick} ms per tick` : ''}`],
     ['Server files', `${formatBytes(m.diskBytes)}${m.diskScanLimited ? '+' : ''}`],
   ].filter(([label]) => !(current()?.game === 'zomboid' && label === 'Tick rate'));
   $('metrics-grid').replaceChildren(...rows.map(([label, value], index) => {
@@ -2692,7 +2727,7 @@ async function updateMetrics() {
   if (document.activeElement !== $('disk-warning-limit')) $('disk-warning-limit').value = m.diskWarningGb;
   $('metrics-note').textContent = m.diskWarning
     ? `Disk usage has passed the ${m.diskWarningGb} GB warning limit. Remove old backups or unused files.`
-    : current()?.game === 'zomboid' ? ''
+    : current()?.game ? ''
     : m.tps == null ? 'The tick rate shows once the server is running (Minecraft 1.20.3+, Forge, NeoForge or Paper).'
     : m.msPerTick != null && m.msPerTick > 50 ? `The server is lagging: each tick takes ${m.msPerTick} ms (it should be under 50). Try the suggestions in "Make it run smoothly".`
     : '';
@@ -2779,8 +2814,9 @@ function renderZomboidActions() {
 
 async function loadTools() {
   renderZomboidActions();
+  renderRustActions();
   const zb = current() && current().game === 'zomboid';
-  $('quick-command-text').placeholder = zb ? 'save' : 'save-all';
+  $('quick-command-text').placeholder = zb ? 'save' : isRust() ? 'server.save' : 'save-all';
   const server = current();
   if (!server) return;
   await loadCohostUi();
@@ -2870,7 +2906,7 @@ async function searchPlugins() {
 }
 
 async function loadFriends() {
-  if ((current() && current().game === 'zomboid')) return;
+  if (current() && current().game) return; // the other games' steps come with the address
   const id = state.selectedId;
   const s = current();
   if (!s) return;
@@ -3009,6 +3045,7 @@ async function loadSettings() {
     loadServerOptions();
     return loadZomboidSettings();
   }
+  if (isRust()) return loadRustSettings();
   const s = current();
   if (!s) return;
   $('set-name').value = s.name;
@@ -3065,9 +3102,9 @@ async function saveSettings(event) {
 async function startServer() {
   const s = current();
   if (!s) return;
-  if (s.game === 'zomboid') {
+  if (GAME_GLYPH[s.game]) {
     if (!s.installed) {
-      await finishZomboidSetup();
+      await (s.game === 'rust' ? finishRustSetup() : finishZomboidSetup());
       return;
     }
     // Checking for game updates can take a while before the status changes; show it at once.
@@ -3385,7 +3422,7 @@ function wire() {
   $('wl-enabled').onchange = async (e) => {
     const on = e.target.checked;
     if (!on && !(await confirmDialog('Anyone who has the server address will be able to join.', {
-      title: 'Turn off the whitelist?', confirmText: 'Turn off whitelist',
+      title: isRust() ? 'Let anyone join?' : 'Turn off the whitelist?', confirmText: isRust() ? 'Open to anyone' : 'Turn off whitelist',
     }))) {
       e.target.checked = true;
       return;
@@ -3437,6 +3474,7 @@ function wire() {
       if (!$('tab-world').classList.contains('hidden')) loadWorld();
     }
   });
+  wireRust();
   $('zb-settings-form').onsubmit = saveZomboidSettings;
   document.querySelectorAll('.game-btn').forEach((b) => (b.onclick = () => setGame(b.dataset.game)));
   $('zbnew-form').onsubmit = createZomboidServer;
@@ -3600,11 +3638,11 @@ function cancelAppSettings() {
 
 const TOUR = [
   { title: 'Welcome to EZ Host', text: 'This quick tour shows where everything is. It takes about a minute, and you can skip it any time.' },
-  { target: '.game-switch', title: 'Pick a game', text: 'Minecraft and Project Zomboid each have their own section with their own servers. Switch between them here.' },
-  { target: '#new-server-btn', title: 'Make a server', text: 'Start here. For Minecraft, pick a profile you already play, a Modrinth modpack or plain Minecraft. For Zomboid, pick a world preset and your Workshop mods. Everything installs by itself.' },
+  { target: '.game-switch', title: 'Pick a game', text: 'Minecraft, Project Zomboid and Rust each have their own section with their own servers. Switch between them here.' },
+  { target: '#new-server-btn', title: 'Make a server', text: 'Start here. For Minecraft, pick a profile you already play, a Modrinth modpack or plain Minecraft. For Zomboid, pick a world preset and your Workshop mods. For Rust, pick a map size and rules. Everything installs by itself.' },
   { target: '#server-list', title: 'Your servers', text: 'Every server you make shows up here. Click one to open it. Right-click for quick actions: rename, settings, open its folder, or delete it.' },
   { target: '#status-card', title: 'Start and stop', text: 'The big button starts or stops the server. The bar shows how far startup has got, and this card tells you in plain words if anything goes wrong.', needsServer: true },
-  { target: '#share-card', title: 'Let friends join', text: 'Connect playit.gg once and each server gets its own online address. Copy it and send it to your friends; they paste it into Multiplayer, Add Server.', needsServer: true },
+  { target: '#share-card', title: 'Let friends join', text: 'Connect playit.gg once and each server gets its own online address. Copy it and send it to your friends; they paste it into Multiplayer, Add Server. Rust works without playit.gg: the app shows the line to send your friends.', needsServer: true },
   { target: '.tabs', title: 'Everything else', text: 'Players: who can join, OP, inventories. Mods: turn mods on or off and see problems. World: the map and pregenerating. Tools: performance tips and live health. Settings: this server\'s options and icon.', needsServer: true },
   { target: '#app-settings-btn', title: 'Make it yours', text: 'Change the theme, accent colour, panels, background, spacing and the status strip, set defaults for new servers, or watch this tutorial again.' },
   { title: "You're ready", text: 'Make a server, press Start, and share the address. Have fun!' },
@@ -3712,7 +3750,7 @@ async function init() {
   await refreshServers();
   let saved = null;
   try { saved = localStorage.getItem('game'); } catch { /* storage blocked */ }
-  const game = saved === 'zomboid' || saved === 'minecraft' ? saved : state.servers.length ? gameOf(state.servers[0]) : 'minecraft';
+  const game = GAME_TEXT[saved] ? saved : state.servers.length ? gameOf(state.servers[0]) : 'minecraft';
   setGame(game);
   // First run: a short tour, which can be skipped.
   if (!state.app.tutorialDone) setTimeout(startTour, 600);
