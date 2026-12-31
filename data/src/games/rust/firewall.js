@@ -3,6 +3,7 @@
 const { execFile } = require('child_process');
 
 const RULE = 'EZ Host Rust server';
+const PAGE_RULE = 'EZ Host invite page';
 
 function powershell(script, timeout) {
   return new Promise((resolve, reject) => execFile(
@@ -31,14 +32,15 @@ async function firewallStatus(exe) {
   }
 }
 
-/** Add the rule. Windows asks the host for permission first. */
-async function allowThroughFirewall(exe) {
+/** Add the rules: one for the game, one for the invite page this app shows. Windows asks the host for permission first. */
+async function allowThroughFirewall(exe, app = process.execPath) {
   if (process.platform !== 'win32') throw new Error('This is only needed on Windows');
-  if (/["%&^|<>]/.test(exe)) throw new Error('The app folder has a character Windows cannot use in a firewall rule. Allow RustDedicated.exe in Windows Security yourself.');
+  if (/["%&^|<>]/.test(exe + app)) throw new Error('The app folder has a character Windows cannot use in a firewall rule. Allow RustDedicated.exe in Windows Security yourself.');
   // Saying no to Windows' own question leaves block rules behind; clear those for this program only.
+  const page = `netsh advfirewall firewall delete rule name="${PAGE_RULE}" & netsh advfirewall firewall add rule name="${PAGE_RULE}" dir=in action=allow program="${app}" protocol=TCP profile=any enable=yes`;
   const command = `netsh advfirewall firewall delete rule name=all dir=in program="${exe}" & netsh advfirewall firewall add rule name="${RULE}" dir=in action=allow program="${exe}" protocol=UDP profile=any enable=yes`;
   try {
-    await powershell(`Start-Process -FilePath cmd.exe -Verb RunAs -Wait -WindowStyle Hidden -ArgumentList ${literal(`/c ${command}`)}`, 120000);
+    await powershell(`Start-Process -FilePath cmd.exe -Verb RunAs -Wait -WindowStyle Hidden -ArgumentList ${literal(`/c ${command} & ${page}`)}`, 120000);
   } catch {
     throw new Error('Windows did not change the firewall. Press Yes when Windows asks for permission.');
   }

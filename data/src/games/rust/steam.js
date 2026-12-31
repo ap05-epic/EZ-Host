@@ -1,7 +1,7 @@
 // Steam accounts: who plays on this PC, and turning a profile link into a Steam ID.
 const fs = require('fs');
 const path = require('path');
-const { getText } = require('../../engine/http');
+const { getText, request } = require('../../engine/http');
 const { STEAM_ID } = require('./config');
 
 const STEAM_FOLDERS = ['C:\\Program Files (x86)\\Steam', 'C:\\Program Files\\Steam'];
@@ -42,4 +42,50 @@ async function findAccount(input) {
   return { steamId, name: (name || steamId).trim() };
 }
 
-module.exports = { localAccounts, findAccount };
+const AVATAR_DAYS = 7;
+
+/** Steam profile pictures as data URLs. `get` answers at once with what is there and fetches the rest behind it. */
+class Avatars {
+  constructor(dir) {
+    this.dir = dir;
+    this.known = new Map(); // steamId -> data URL or null
+    this.busy = new Set();
+  }
+
+  get(steamId) {
+    if (!STEAM_ID.test(String(steamId))) return null;
+    if (this.known.has(steamId)) return this.known.get(steamId);
+    const file = path.join(this.dir, `${steamId}.jpg`);
+    try {
+      const fresh = Date.now() - fs.statSync(file).mtimeMs < AVATAR_DAYS * 24 * 3600 * 1000;
+      const picture = `data:image/jpeg;base64,${fs.readFileSync(file).toString('base64')}`;
+      if (fresh) this.known.set(steamId, picture);
+      else this.fetch(steamId, file);
+      return picture;
+    } catch {
+      this.fetch(steamId, file);
+      return null;
+    }
+  }
+
+  async fetch(steamId, file) {
+    if (this.busy.has(steamId)) return;
+    this.busy.add(steamId);
+    try {
+      const xml = await getText(`https://steamcommunity.com/profiles/${steamId}/?xml=1`);
+      const url = (xml.match(/<avatarMedium><!\[CDATA\[(https:\/\/[^\]]+)\]\]><\/avatarMedium>/) || [])[1];
+      if (!url) throw new Error('no picture');
+      const body = Buffer.from(await (await request(url)).arrayBuffer());
+      if (body.length > 200000) throw new Error('too large');
+      fs.mkdirSync(this.dir, { recursive: true });
+      fs.writeFileSync(file, body);
+      this.known.set(steamId, `data:image/jpeg;base64,${body.toString('base64')}`);
+    } catch {
+      this.known.set(steamId, null); // not again until the app restarts
+    } finally {
+      this.busy.delete(steamId);
+    }
+  }
+}
+
+module.exports = { localAccounts, findAccount, Avatars };

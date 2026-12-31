@@ -1,4 +1,5 @@
 /* Rust screens: new server page, how friends join, players, settings.
+   The map, plugins and rules have their own files (rust-map.js, rust-plugins.js, rust-rules.js).
    Loaded before app.js; everything here runs later and uses its helpers
    (el, fill, attempt, api, state, $). */
 
@@ -14,88 +15,145 @@ const isRust = () => Boolean(current() && current().game === 'rust');
 // Kept in step with memoryForMap() in games/rust/index.js.
 const rustMemoryMb = (size) => Math.ceil((2170 + 214 * (size / 1000) ** 2 + 1500) / 512) * 512;
 
-function rustHead(size, { op = false, banned = false } = {}) {
-  const wrap = el('span', { class: 'head-wrap', title: op ? 'Admin' : banned ? 'Banned' : null }, el('span', { class: 'icon-fallback zb-head' }, '⚒'));
-  wrap.firstChild.style.width = wrap.firstChild.style.height = `${size}px`;
+/** A player's Steam picture with a crown for admins and a red dot for banned players. */
+function rustHead(size, { op = false, banned = false, avatar = null, asleep = false } = {}) {
+  const face = avatar ? el('img', { src: avatar, alt: '', class: asleep ? 'asleep' : null }) : el('span', { class: 'icon-fallback zb-head' }, '⚒');
+  face.style.width = face.style.height = `${size}px`;
+  const wrap = el('span', { class: 'head-wrap rust-face', title: op ? 'Admin' : banned ? 'Banned' : null }, face);
   if (op) wrap.append(crownSvg());
   if (banned) wrap.append(el('span', { class: 'ban' }));
   return wrap;
 }
 
+/** The picture for a player the list already knows. */
+function rustFace(idOrName, size, flags) {
+  const p = state.playerList.find((x) => x.uuid === idOrName);
+  return rustHead(size, { ...flags, avatar: p && p.avatar });
+}
+
+/** A right-click menu: { text, run, danger, disabled }, { label } for a heading, null for a line. */
+function rustMenu(event, items) {
+  event.preventDefault();
+  event.stopPropagation(); // a click that opens the menu must not also close it
+  closeMenu();
+  const menu = $('player-menu');
+  fill(menu, items.map((i) => (!i ? el('hr') : i.label !== undefined ? el('div', { class: 'menu-label' }, i.label)
+    : el('button', { role: 'menuitem', type: 'button', class: i.danger ? 'danger' : '', disabled: i.disabled, onclick: () => { closePlayerMenu(); i.run(); } }, i.text))));
+  menu.classList.toggle('two', items.length > 16);
+  menu.classList.remove('hidden');
+  const rect = menu.getBoundingClientRect();
+  menu.style.left = `${Math.max(8, Math.min(event.clientX, window.innerWidth - rect.width - 8))}px`;
+  menu.style.top = `${Math.max(8, Math.min(event.clientY, window.innerHeight - rect.height - 8))}px`;
+}
+
+/** Buttons side by side where one is chosen. "onPick" returns what is chosen afterwards. */
+function segmented(choices, value, onPick, name) {
+  const box = el('div', { class: 'segmented', role: 'group', 'aria-label': name });
+  const draw = (now) => fill(box, choices.map(([id, text]) => el('button', { type: 'button', class: id === now ? 'on' : null, 'aria-pressed': String(id === now), onclick: async () => draw(await onPick(id)) }, text)));
+  draw(value);
+  return box;
+}
+
+const presetCard = (p, active, onclick) => el('button', { type: 'button', class: `preset${active ? ' selected' : ''}`, 'aria-pressed': String(Boolean(active)), onclick },
+  el('span', { class: 'preset-name' }, p.name, active ? el('span', { class: 'badge good' }, 'In use') : p.tag ? el('span', { class: 'badge' }, p.tag) : null),
+  el('span', { class: 'muted small' }, p.about));
+
 // ---------- new server ----------
+
+const RUSTNEW_FIELDS = ['rustnew-name', 'rustnew-max', 'rustnew-size', 'rustnew-seed', 'rustnew-link'];
 
 async function openRustNew() {
   showView('rustnew');
-  state.rustNew = { size: 2500, custom: false, accounts: [] };
-  for (const id of ['rustnew-name', 'rustnew-max', 'rustnew-size', 'rustnew-seed']) delete $(id).dataset.touched;
-  $('rustnew-name').value = '';
-  $('rustnew-seed').value = '';
+  state.rustNew = { size: 2500, kind: 'size', preset: 'duo', presets: [], accounts: [] };
+  for (const id of RUSTNEW_FIELDS) delete $(id).dataset.touched;
+  for (const id of ['rustnew-name', 'rustnew-seed', 'rustnew-link']) $(id).value = '';
   $('rustnew-max').value = 10;
   $('rustnew-size').value = 2500;
+  $('rustnew-plugins').checked = true;
   renderRustNew();
-  state.rustNew.accounts = (await attempt(() => api.rustHostAccounts())) || [];
+  const [accounts, presets] = await Promise.all([attempt(() => api.rustHostAccounts()), attempt(() => api.rustPresets())]);
+  if (!state.rustNew) return;
+  state.rustNew.accounts = accounts || [];
+  state.rustNew.presets = presets || [];
   fill($('rustnew-host'),
     state.rustNew.accounts.map((a) => el('option', { value: a.steamId }, `${a.name || a.steamId} (Steam on this PC)`)),
     el('option', { value: '' }, state.rustNew.accounts.length ? 'Nobody yet' : 'Whoever joins from this PC first'));
+  renderRustNew();
 }
 
 function renderRustNew() {
   const r = state.rustNew;
   if (!r) return;
-  const card = (title, sub, tag, selected, onclick) => zbCard({ title, sub, tags: [tag], glyph: '⛰', label: 'Map', selected, onclick });
+  fill($('rustnew-presets'), r.presets.map((p) => {
+    const card = presetCard({ ...p, tag: p.tag }, false, () => { r.preset = p.id; renderRustNew(); });
+    card.classList.toggle('selected', r.preset === p.id);
+    card.setAttribute('aria-pressed', String(r.preset === p.id));
+    return card;
+  }));
+  const card = (title, sub, tag, selected, onclick, glyph = '⛰') => zbCard({ title, sub, tags: [tag], glyph, label: 'Map', selected, onclick });
+  const pick = (kind, size = r.size) => () => { r.kind = kind; r.size = size; if (kind === 'custom') $('rustnew-size').value = size; renderRustNew(); };
   fill($('rustnew-maps'),
-    RUST_MAPS.map((m) => card(m.title, m.sub, `${m.size} · about ${formatMb(rustMemoryMb(m.size))} memory`, !r.custom && r.size === m.size, () => { r.custom = false; r.size = m.size; renderRustNew(); })),
-    card('Custom', 'Choose the exact size.', '1000 to 6000', r.custom, () => { r.custom = true; $('rustnew-size').value = r.size; renderRustNew(); }));
-  $('rustnew-size-row').classList.toggle('hidden', !r.custom);
+    RUST_MAPS.map((m) => card(m.title, m.sub, `${m.size} · about ${formatMb(rustMemoryMb(m.size))} memory`, r.kind === 'size' && r.size === m.size, pick('size', m.size))),
+    card('Your own size', 'Choose the exact number.', '1000 to 6000', r.kind === 'custom', pick('custom'), '#'),
+    card('A map from a link', 'One you found on RustMaps, or a custom map somebody made.', 'RustMaps or .map file', r.kind === 'link', pick('link'), '🔗'));
+  $('rustnew-size-row').classList.toggle('hidden', r.kind !== 'custom');
+  $('rustnew-link-row').classList.toggle('hidden', r.kind !== 'link');
+  $('rustnew-seed-row').classList.toggle('hidden', r.kind === 'link');
   checkRustForm();
 }
 
+const mapsPage = (text) => /rustmaps\.com\/map\/(\d+)_(\d+)/i.exec(text);
+
 function rustNewSize() {
   const r = state.rustNew;
-  return r.custom ? Number($('rustnew-size').value) : r.size;
+  if (r.kind === 'link') return Number((mapsPage($('rustnew-link').value) || [])[1]) || 4000;
+  return r.kind === 'custom' ? Number($('rustnew-size').value) : r.size;
 }
+
+const goodSeed = (seed) => !seed || (/^\d{1,10}$/.test(seed) && Number(seed) <= 2147483647);
 
 function checkRustForm() {
   const r = state.rustNew;
   if (!r) return false;
   const size = rustNewSize();
   const players = Number($('rustnew-max').value);
-  const seed = $('rustnew-seed').value.trim();
+  const link = $('rustnew-link').value.trim();
   const need = rustMemoryMb(size || 0);
-  $('rustnew-memory').textContent = need > state.totalMemoryMb * 0.6
-    ? `This map needs about ${formatMb(need)} of memory, and this PC has ${formatMb(state.totalMemoryMb)} in total. The game needs a lot of memory too, so pick a smaller map if you also play on this PC.`
-    : `The server will use about ${formatMb(need)} of this PC's ${formatMb(state.totalMemoryMb)} of memory. It grows as people build.`;
+  $('rustnew-memory').textContent = r.kind === 'link' && !mapsPage(link) ? 'How much memory it needs depends on the map. Most use 7 to 10 GB.'
+    : need > state.totalMemoryMb * 0.6
+      ? `This map needs about ${formatMb(need)} of memory, and this PC has ${formatMb(state.totalMemoryMb)} in total. The game needs a lot of memory too, so pick a smaller map if you also play on this PC.`
+      : `The server will use about ${formatMb(need)} of this PC's ${formatMb(state.totalMemoryMb)} of memory. It grows as people build.`;
   return requireFields('rustnew-required', 'rustnew-create', [
     [$('rustnew-name').value.trim().length > 0, 'Give the server a name.', $('rustnew-name')],
-    [Number.isInteger(size) && size >= 1000 && size <= 6000, 'Set the map size to a number from 1000 to 6000.', $('rustnew-size')],
     [Number.isInteger(players) && players >= 1 && players <= 200, 'Set max players to a number from 1 to 200.', $('rustnew-max')],
-    [!seed || (/^\d{1,10}$/.test(seed) && Number(seed) <= 2147483647), 'A map seed is a number from 0 to 2147483647. Leave it empty for a random map.', $('rustnew-seed')],
+    [r.kind !== 'custom' || (Number.isInteger(size) && size >= 1000 && size <= 6000), 'Set the map size to a number from 1000 to 6000.', $('rustnew-size')],
+    [r.kind !== 'link' || /^https?:\/\/\S+$/i.test(link), 'Paste the link to the map.', $('rustnew-link')],
+    [r.kind === 'link' || goodSeed($('rustnew-seed').value.trim()), 'A map seed is a number from 0 to 2147483647. Leave it empty for a random map.', $('rustnew-seed')],
   ]);
 }
 
 async function createRustServer(event) {
   event.preventDefault();
-  for (const id of ['rustnew-name', 'rustnew-max', 'rustnew-size', 'rustnew-seed']) $(id).dataset.touched = '1';
+  for (const id of RUSTNEW_FIELDS) $(id).dataset.touched = '1';
   if (!checkRustForm()) return;
+  const r = state.rustNew;
   const button = $('rustnew-create');
   button.disabled = true;
+  if (r.kind === 'link') button.textContent = 'Checking the map…';
   const created = await attempt(() => api.createRust({
     name: $('rustnew-name').value.trim(),
     worldSize: rustNewSize(),
-    seed: $('rustnew-seed').value.trim(),
+    seed: r.kind === 'link' ? '' : $('rustnew-seed').value.trim(),
+    mapLink: r.kind === 'link' ? $('rustnew-link').value.trim() : '',
+    preset: r.preset,
+    plugins: $('rustnew-plugins').checked,
     friendsOnly: $('rustnew-friends').checked,
     openPort: $('rustnew-port').checked,
     hostSteamId: $('rustnew-host').value || null,
-    settings: {
-      maxPlayers: Number($('rustnew-max').value),
-      pve: !$('rustnew-pvp').checked,
-      decay: $('rustnew-decay').checked,
-      radiation: $('rustnew-radiation').checked,
-      events: $('rustnew-events').checked,
-      gameMode: $('rustnew-mode').value,
-    },
+    settings: { maxPlayers: Number($('rustnew-max').value) },
   }));
   button.disabled = false;
+  button.textContent = 'Create server';
   if (!created) return;
   state.rustNew = null;
   await refreshServers();
@@ -162,8 +220,20 @@ function rustPortSteps(info) {
       el('li', {}, 'Ask a friend to join. EZ Host can only be sure the port is open once someone gets in.')),
     el('div', { class: 'addresses' },
       row('Port (inside and outside)', String(info.port)),
-      row('Protocol', 'UDP'),
+      row('Protocol', info.invite && info.invite.enabled ? 'UDP and TCP' : 'UDP'),
       c.lanIp ? row('This PC\'s address', c.lanIp) : null));
+}
+
+/** The text to send to a friend: the link, and what to do when the link is no use. */
+function rustInviteText(info) {
+  const s = current();
+  const c = info.connection || {};
+  const link = info.invite && info.invite.url;
+  return [
+    `Join my Rust server "${s.name}"!`,
+    link ? `Open this and press Join: ${link}` : null,
+    c.address ? `${link ? 'If Rust is already open' : 'In Rust'}, press F1 and paste: client.connect ${c.address}` : null,
+  ].filter(Boolean).join('\n');
 }
 
 function renderRustOnline() {
@@ -171,19 +241,24 @@ function renderRustOnline() {
   if (!isRust()) return;
   const info = state.rustJoin[s.id];
   const box = $('online-box');
-  const mine = el('p', { class: 'muted small' }, 'You are on this PC, so you join with ', el('code', {}, `client.connect localhost:${s.port}`), '.');
+  renderRustInvite(info);
   if (!info || !info.connection) {
-    fill(box, el('p', { class: 'muted' }, 'Start the server to get the line your friends type to join.'), renderRustFirewall(info));
-    renderRustSteps(null);
+    fill(box, el('p', { class: 'muted' }, 'Start the server to get the link your friends use to join.'), renderRustFirewall(info));
+    renderRustSteps(null, Boolean(info && info.invite && info.invite.enabled));
     return;
   }
   const c = info.connection;
+  const invite = info.invite || {};
   const command = c.address ? `client.connect ${c.address}` : null;
-  const again = el('button', { class: 'btn', type: 'button', onclick: (e) => recheckRust(e.target) }, 'Check again');
+  const again = el('button', { class: 'btn btn-ghost', type: 'button', onclick: (e) => recheckRust(e.target) }, 'Check again');
   const good = c.state === 'open';
   const unsure = c.state === 'manual' || c.state === 'conflict';
+  const useLink = Boolean(invite.enabled && invite.live && invite.url && (good || unsure));
   fill(box,
-    command && (good || unsure) ? el('div', { class: 'address-big' }, el('code', {}, command), copyButton(command)) : null,
+    useLink ? el('div', { class: 'address-big' }, el('code', {}, invite.url), copyButton(invite.url, 'Copy link'), copyButton(rustInviteText(info), 'Copy message')) : null,
+    command && (good || unsure) ? (useLink
+      ? el('div', { class: 'address' }, el('span', { class: 'who' }, 'Or in Rust, press F1 and paste'), el('code', {}, command), copyButton(command))
+      : el('div', { class: 'address-big' }, el('code', {}, command), copyButton(command))) : null,
     c.state === 'checking' ? el('p', { class: 'muted' }, c.message)
       : good ? el('div', { class: 'row wrap' }, el('span', { class: 'dot online' }), el('span', { class: 'grow' }, c.message), again)
         : el('div', { class: `notice${unsure ? '' : ' error'}` },
@@ -191,10 +266,37 @@ function renderRustOnline() {
           el('p', {}, c.message),
           el('div', { class: 'row wrap' }, again,
             c.state === 'shared' ? el('button', { class: 'btn btn-ghost', type: 'button', onclick: () => attempt(() => api.openExternal('https://www.zerotier.com/download/')) }, 'Open the ZeroTier website') : null)),
+    good && useLink && !invite.reachable ? el('p', { class: 'muted small' }, `Your router did not open the invite page (TCP ${info.port}). If the link does not open for a friend, send them the line for the F1 console instead.`) : null,
     renderRustFirewall(info),
-    unsure || !info.openPort ? rustPortSteps(info) : null,
-    mine);
-  renderRustSteps(good || unsure ? command : null);
+    unsure || !info.openPort ? rustPortSteps(info) : null);
+  renderRustSteps(good || unsure ? command : null, useLink);
+}
+
+/** The Invite link card on the Friends' setup tab. */
+function renderRustInvite(info) {
+  const invite = info && info.invite;
+  if (!invite) return;
+  const can = hasPermission('settings');
+  $('invite-enabled').checked = invite.enabled;
+  $('invite-enabled').disabled = !can;
+  $('invite-label').textContent = invite.enabled ? 'On' : 'Off';
+  const change = async (options, done) => {
+    const next = await attempt(() => api.setRustInvite(state.selectedId, options));
+    if (next) { info.invite = next; if (done) toast(done); }
+    renderRustOnline();
+  };
+  $('invite-enabled').onchange = (e) => change({ enabled: e.target.checked });
+  fill($('rust-invite'),
+    el('p', {}, 'Your friends open one link, see your server and the map, and press ', el('strong', {}, 'Join'), '. Steam starts Rust and connects them. The first press also puts them on your friends list, so you do not have to look up anyone\'s Steam ID.'),
+    !invite.enabled ? el('p', { class: 'muted small' }, 'The link is off. Friends join with the console line and you approve them on the Players tab.')
+      : invite.live ? el('div', { class: 'row wrap' },
+        el('button', { class: 'btn', type: 'button', onclick: () => attempt(() => api.openExternal(invite.here)) }, 'See what friends see'),
+        invite.home ? copyButton(invite.home, 'Copy link for the same Wi-Fi') : null,
+        can ? el('button', { class: 'btn btn-ghost', type: 'button', onclick: async () => {
+          if (await confirmDialog('The old link stops working. Friends who already joined stay on your list.', { title: 'Make a new link?', confirmText: 'Make new link', danger: false })) change({ renew: true }, 'New link ready');
+        } }, 'Make a new link') : null)
+        : el('p', { class: 'muted small' }, 'The link works while the server is running.'),
+    invite.enabled ? el('p', { class: 'muted small' }, 'Only share it with people you trust: whoever has the link can join. Each press lets one new person in.') : null);
 }
 
 function renderRustFirewall(info) {
@@ -207,14 +309,21 @@ function renderRustFirewall(info) {
     el('button', { class: 'btn btn-primary', type: 'button', onclick: (e) => allowRustFirewall(e.target) }, 'Allow the Rust server'));
 }
 
-function renderRustSteps(command) {
+function renderRustSteps(command, useLink = false) {
+  const s = current();
   const wl = state.rustFriendsOnly !== false;
+  const byHand = el('ol', { class: 'zb-join-steps' },
+    el('li', {}, 'Open Rust and wait for the main menu.'),
+    el('li', {}, 'Press ', el('strong', {}, 'F1'), ' to open the console.'),
+    el('li', {}, 'Paste ', command ? el('code', {}, command) : 'the line from Share with friends', ' and press Enter.'));
   fill($('rust-join'),
-    el('ol', { class: 'zb-join-steps' },
-      el('li', {}, 'Open Rust and wait for the main menu.'),
-      el('li', {}, 'Press ', el('strong', {}, 'F1'), ' to open the console.'),
-      el('li', {}, 'Paste ', command ? el('code', {}, command) : 'the line from Share with friends', ' and press Enter.')),
-    wl ? el('p', { class: 'muted small' }, 'Friends only is on. Add them on the Players tab first, or let them try once and press Approve when they show up there.') : null,
+    useLink ? [
+      el('ol', { class: 'zb-join-steps' },
+        el('li', {}, 'Send them the link from ', el('strong', {}, 'Share with friends'), '.'),
+        el('li', {}, 'They press ', el('strong', {}, 'Join'), ' on the page. Rust starts and connects by itself.')),
+      el('h4', { class: 'plug-group' }, 'If Rust is already open'), byHand] : byHand,
+    wl && !useLink ? el('p', { class: 'muted small' }, 'Friends only is on. Add them on the Players tab first, or let them try once and press Approve when they show up there.') : null,
+    el('p', { class: 'muted small' }, 'You are on this PC, so you join with ', el('code', {}, `client.connect localhost:${s ? s.port : ''}`), '.'),
     el('p', { class: 'muted small' }, 'Everyone needs their own copy of Rust on Steam. If someone sees "Steam Auth Failed", they should turn off any VPN and restart Steam.'));
 }
 
@@ -227,20 +336,20 @@ function renderRustWhitelist(wl) {
   $('wl-switch-label').textContent = wl.enabled ? 'Friends only' : 'Open to anyone';
   $('wl-name').placeholder = 'Steam profile link or Steam ID';
   $('wl-help').textContent = wl.enabled
-    ? 'Only the people below can stay. Anyone else is kicked a moment after joining and shows up under "Trying to join". This works while EZ Host is open.'
+    ? 'Only the people below get in. Anyone else is turned away and shows up under "Trying to join". Friends who use your invite link are added by themselves.'
     : 'Anyone who has the address can join. Rust has no server password, so turn this on to choose who gets in.';
   const remove = (p) => async () => {
     if (await attempt(async () => (await api.whitelistRemove(s.id, p.steamId), true))) loadWhitelist();
   };
   fill($('wl-list'),
     wl.players.length ? null : el('li', { class: 'muted' }, 'Nobody yet. You are added automatically the first time you join from this PC.'),
-    wl.players.map((p) => el('li', {}, rustHead(24), p.name, p.isHost ? el('span', { class: 'tag' }, 'You') : null,
+    wl.players.map((p) => el('li', {}, rustHead(24, { avatar: p.avatar }), p.name, p.isHost ? el('span', { class: 'tag' }, 'You') : null,
       el('button', { type: 'button', title: `Remove ${p.name}`, onclick: remove(p) }, '×'))));
   $('wl-refused').classList.toggle('hidden', !wl.enabled || !wl.refused.length);
   fill($('wl-refused'),
     el('strong', {}, 'Trying to join'),
     el('div', { class: 'join-requests' }, wl.refused.map((p) => el('div', { class: 'join-request' },
-      rustHead(32),
+      rustHead(32, { avatar: p.avatar }),
       el('span', { class: 'who' }, p.name, el('span', { class: 'muted small' }, ` · Steam ID ${p.steamId}`)),
       el('button', { class: 'btn', type: 'button', onclick: () => attempt(() => api.openExternal(`https://steamcommunity.com/profiles/${p.steamId}`)) }, 'See profile'),
       el('button', { class: 'btn btn-primary', type: 'button', onclick: () => addRustFriend(p.steamId) }, 'Approve'),
@@ -266,80 +375,167 @@ function rustItems() {
 }
 
 const ROLE_NAMES = { owner: 'Admin', moderator: 'Moderator' };
+const itemPicture = (icon) => `https://files.facepunch.com/rust/item/${icon}_512.png`;
 
-function showRustPlayer(uuid, { quiet = false } = {}) {
-  // The refresh every few seconds must not wipe out an item being typed.
-  if (quiet && uuid === state.playerUuid && $('player-detail').contains(document.activeElement)) return;
+async function showRustPlayer(uuid, { quiet = false } = {}) {
+  const box = $('player-detail');
+  // The refresh every few seconds must not wipe out something being typed or dragged.
+  if (quiet && uuid === state.playerUuid && (box.contains(document.activeElement) && document.activeElement.matches('input, select') || !$('player-menu').classList.contains('hidden'))) return;
+  const fresh = state.playerUuid !== uuid || !box.dataset.player;
   state.playerUuid = uuid;
   document.querySelectorAll('#player-list li').forEach((li, i) => li.classList.toggle('active', state.playerList[i] && state.playerList[i].uuid === uuid));
-  const p = state.playerList.find((x) => x.uuid === uuid);
-  if (!p) return;
+  if (fresh && !quiet) fill(box, el('p', { class: 'muted' }, 'Loading…'));
+  const id = state.selectedId;
+  const p = await (quiet ? api.rustPlayer(id, uuid).catch(() => null) : attempt(() => api.rustPlayer(id, uuid)));
+  if (!p || id !== state.selectedId || uuid !== state.playerUuid) return;
+  box.dataset.player = uuid;
+  drawRustPlayer(box, p);
+}
+
+function drawRustPlayer(box, p) {
   const s = current();
   const running = s && s.status === 'running';
   const online = p.online && running;
+  const live = p.live;
+  const can = Boolean(live || online);
+  const run = async (action, args = {}, after = null) => { await playerDo(p, action, args); if (after) after(); };
+  const button = (text, action, args, extra = {}) => el('button', { class: `btn${extra.ghost ? ' btn-ghost' : ''}`, type: 'button', disabled: extra.disabled, onclick: async () => {
+    if (extra.confirm && !(await confirmDialog(extra.confirm, { title: text, confirmText: text }))) return;
+    await run(action, args);
+    if (extra.reload) loadPlayers();
+  } }, text);
+  const where = live && live.grid;
+  const mood = online ? `Online now${p.connectedSeconds ? ` for ${Math.max(1, Math.round(p.connectedSeconds / 60))} min` : ''}${p.ping ? ` · ${p.ping} ms` : ''}`
+    : live ? 'Asleep in the world' : p.lastPlayed ? `Offline · last seen ${new Date(p.lastPlayed).toLocaleString()}` : 'Has not joined yet';
   const itemInput = el('input', { type: 'text', class: 'item', placeholder: 'Type an item, e.g. wood or hatchet' });
-  const countInput = el('input', { type: 'number', class: 'count', min: 1, max: 100000, value: 1 });
+  const countInput = el('input', { type: 'number', class: 'count', min: 1, max: 100000, value: 1, 'aria-label': 'How many' });
+  const learnInput = el('input', { type: 'text', class: 'item', placeholder: 'Type an item' });
   rustItems();
-  const give = el('button', { class: 'btn', type: 'button', disabled: !online, onclick: () => playerDo(p, 'give', { item: itemInput.value, count: Number(countInput.value) }) }, 'Give');
-  const menu = (action, text) => el('button', { class: 'btn', type: 'button', onclick: async () => { await playerDo(p, action, {}); loadPlayers(); } }, text);
-  fill($('player-detail'),
-    el('div', { class: 'player-head', oncontextmenu: (e) => openPlayerMenu(e, p) },
-      rustHead(56, p),
-      el('div', {},
+  fill(box,
+    el('div', { class: 'player-head', oncontextmenu: (e) => openRustPlayerMenu(e, p) },
+      rustHead(64, { ...p, asleep: live && !online }),
+      el('div', { class: 'grow' },
         el('h2', {}, p.name),
-        el('div', { class: 'meta' }, online ? `Online now${p.connectedSeconds ? ` for ${Math.max(1, Math.round(p.connectedSeconds / 60))} min` : ''}${p.ping ? ` · ${p.ping} ms` : ''}`
-          : p.lastPlayed ? `Offline · last seen ${new Date(p.lastPlayed).toLocaleString()}` : 'Has not joined yet'),
-        el('div', { class: 'meta' }, `${ROLE_NAMES[p.role] || 'Player'}${p.banned ? ' · banned' : ''}${online && p.health != null ? ` · ${p.health} health` : ''} · Steam ID ${p.steamId}`))),
+        el('div', { class: 'meta' }, mood),
+        el('div', { class: 'meta' }, `${ROLE_NAMES[p.role] || 'Player'}${p.banned ? ' · banned' : ''} · Steam ID ${p.steamId}`)),
+      where !== undefined && where !== null ? el('button', { class: 'btn', type: 'button', onclick: () => RustMapView.showPlayer(p.steamId) }, `Show on map${where ? ` (${where})` : ''}`) : null,
+      el('button', { class: 'btn btn-ghost', type: 'button', onclick: (e) => openRustPlayerMenu(e, p) }, 'More…')),
+    live ? vitals(p, live, run) : null,
+    live ? inventory(live, run) : null,
+    !live ? el('p', { class: 'muted small' }, !running ? 'Start the server to see health and inventory.'
+      : p.note || (p.pluginsOn ? 'Health and inventory show up once they have a character on the map.' : 'Turn on plugins to see and change health and inventory.')) : null,
     el('div', { class: 'zb-player-grid' },
-      el('div', { class: 'card' }, el('h4', {}, 'Give an item'), el('div', { class: 'row' }, itemPicker(itemInput, rustItems), countInput, give)),
+      el('div', { class: 'card' }, el('h4', {}, 'Give an item'),
+        el('div', { class: 'row' }, itemPicker(itemInput, rustItems), countInput, el('button', { class: 'btn', type: 'button', disabled: !can, onclick: () => run('give', { item: itemInput.value, count: Number(countInput.value) }) }, 'Give')),
+        el('div', { class: 'chips' }, [['Wood', 'wood', 1000], ['Stone', 'stones', 1000], ['Metal', 'metal.fragments', 500], ['Scrap', 'scrap', 250], ['Beans', 'can.beans', 10], ['Syringes', 'syringe.medical', 5]]
+          .map(([name, item, count]) => el('button', { type: 'button', class: 'chip', disabled: !can, onclick: () => run('give', { item, count }) }, el('img', { src: itemPicture(item), alt: '', class: 'chip-item' }), `${count} ${name.toLowerCase()}`)))),
+      live ? el('div', { class: 'card' }, el('h4', {}, 'Blueprints'),
+        el('p', { class: 'muted small' }, `Knows ${live.blueprints} of ${live.allBlueprints} that can be learned.`),
+        el('div', { class: 'row' }, itemPicker(learnInput, rustItems), button('Teach', 'learn', {}, {})),
+        el('div', { class: 'row' }, button('Teach everything', 'learn', { item: '*' }, { ghost: true, confirm: `Teach ${p.name} every blueprint in the game? This cannot be undone without a new map that resets blueprints.` }))) : null,
       el('div', { class: 'card' }, el('h4', {}, 'Rights'),
         el('div', { class: 'row' },
-          p.role === 'owner' ? null : menu('op', 'Make admin'),
-          p.role === 'moderator' ? null : menu('moderator', 'Make moderator'),
-          p.role ? menu('deop', 'Remove rights') : null),
-        el('div', { class: 'muted small' }, 'They need to leave and join again for this to work in the game.'))),
-    online ? null : el('p', { class: 'muted small' }, 'Giving items needs the player online.'),
-    el('p', { class: 'muted small' }, 'Right-click the player to teleport, kick or ban.'));
+          p.role === 'owner' ? null : button('Make admin', 'op', {}, { reload: true }),
+          p.role === 'moderator' ? null : button('Make moderator', 'moderator', {}, { reload: true }),
+          p.role ? button('Remove rights', 'deop', {}, { reload: true }) : null),
+        el('div', { class: 'muted small' }, 'They need to leave and join again for this to work in the game.'))));
+  const teach = learnInput.closest('.row');
+  if (teach) teach.querySelector('button.btn').onclick = () => run('learn', { item: learnInput.value });
 }
 
-function openRustPlayerMenu(event, player) {
-  event.preventDefault();
-  closeMenu();
-  const s = current();
-  const online = s && s.status === 'running' && player.online;
-  const busy = s && ['starting', 'stopping'].includes(s.status);
-  const others = state.playerList.filter((x) => x.online && x.uuid !== player.uuid).slice(0, 6);
-  const items = [el('div', { class: 'menu-label' }, `${player.name} · ${online ? 'online' : 'offline'}`)];
-  const label = (text) => items.push(el('div', { class: 'menu-label' }, text));
-  const item = (text, action, args = {}, { disabled = false, danger = false, confirm = null, run = null } = {}) => {
-    items.push(el('button', { role: 'menuitem', type: 'button', class: danger ? 'danger' : '', disabled, onclick: async () => {
-      closePlayerMenu();
-      if (confirm && !(await confirmDialog(confirm, { title: text, confirmText: text, danger }))) return;
-      if (run) return run();
-      await playerDo(player, action, args);
-      loadPlayers();
-    } }, text));
+function vitals(p, live, run) {
+  const bar = (name, kind, value, max) => {
+    const out = el('strong', {}, String(Math.round(value)));
+    const input = el('input', { type: 'range', class: `vital ${kind}`, min: 0, max: Math.round(max), value: Math.round(value), 'aria-label': name });
+    const paint = () => input.style.setProperty('--fill', `${(input.value / input.max) * 100}%`);
+    input.addEventListener('input', () => { out.textContent = input.value; paint(); });
+    input.addEventListener('change', () => { input.blur(); run('vitals', { [kind]: Math.max(kind === 'health' ? 1 : 0, Number(input.value)) }); });
+    paint();
+    return el('label', { class: 'vital-row' }, el('span', {}, name), input, el('span', { class: 'vital-number' }, out, el('span', { class: 'muted small' }, ` / ${Math.round(max)}`)));
   };
-  if (player.role === 'owner') item('Remove admin', 'deop', {}, { disabled: busy });
-  else item('Make admin', 'op', {}, { disabled: busy, confirm: `Make ${player.name} an admin? Admins can use every command, including giving items and flying.` });
-  if (player.whitelisted) item('Remove from friends list', null, {}, { danger: true, run: async () => { await attempt(() => api.whitelistRemove(s.id, player.steamId)); loadPlayers(); } });
-  else item('Add to friends list', null, {}, { run: () => addRustFriend(player.steamId) });
-  item('Open Steam profile', null, {}, { run: () => attempt(() => api.openExternal(`https://steamcommunity.com/profiles/${player.steamId}`)) });
-  label('Teleport');
-  for (const other of others) item(`Send to ${other.name}`, 'tp-to', { target: other.steamId }, { disabled: !online });
-  for (const other of others) item(`Bring ${other.name} here`, 'tp-from', { target: other.steamId }, { disabled: !online });
-  if (!others.length) label('Nobody else online');
-  label('Moderation');
-  item('Kill', 'kill', {}, { disabled: !online, danger: true, confirm: `Kill ${player.name}? They lose what they carry and respawn.` });
-  item('Kick', 'kick', {}, { disabled: !online, danger: true, confirm: `Kick ${player.name}? They can join again.` });
-  if (player.banned) item('Unban', 'pardon', {}, { disabled: busy });
-  else item('Ban', 'ban', {}, { disabled: busy, danger: true, confirm: `Ban ${player.name}? They can no longer join until you unban them.` });
-  const menu = $('player-menu');
-  fill(menu, items);
-  menu.classList.remove('hidden');
-  const rect = menu.getBoundingClientRect();
-  menu.style.left = `${Math.min(event.clientX, window.innerWidth - rect.width - 8)}px`;
-  menu.style.top = `${Math.max(8, Math.min(event.clientY, window.innerHeight - rect.height - 8))}px`;
+  const states = [live.dead ? 'Dead' : null, live.wounded ? 'Knocked down' : null, live.bleeding > 0 ? 'Bleeding' : null, live.radiation > 0 ? `Radiation ${Math.round(live.radiation)}` : null, live.temperature < 5 ? 'Freezing' : live.temperature > 45 ? 'Overheating' : null].filter(Boolean);
+  return el('div', { class: 'vitals' },
+    bar('Health', 'health', live.health, live.maxHealth),
+    bar('Food', 'food', live.food, live.maxFood),
+    bar('Water', 'water', live.water, live.maxWater),
+    el('div', { class: 'row wrap' },
+      el('button', { class: 'btn', type: 'button', onclick: () => run('heal') }, 'Heal and feed'),
+      states.map((t) => el('span', { class: 'badge warn' }, t))));
+}
+
+function inventory(live, run) {
+  const slot = (item, name) => {
+    if (!item) return el('div', { class: 'rslot', title: name || null });
+    const cell = el('button', { type: 'button', class: `rslot filled${item.blueprint ? ' blueprint' : ''}`, title: `${item.name}${item.amount > 1 ? ` × ${item.amount}` : ''}${item.condition !== null ? ` · ${item.condition} % condition` : ''}` },
+      el('img', { src: itemPicture(item.icon), alt: item.name, loading: 'lazy', onerror: (e) => e.target.replaceWith(el('span', { class: 'rslot-name' }, item.name)) }),
+      item.amount > 1 ? el('span', { class: 'rslot-count' }, `×${item.amount.toLocaleString('en-US')}`) : null);
+    if (item.condition !== null) {
+      const wear = el('span', { class: `rslot-wear${item.condition < 25 ? ' low' : ''}` });
+      wear.style.height = `${item.condition}%`;
+      cell.append(wear);
+    }
+    const menu = (e) => rustMenu(e, [
+      { label: item.name },
+      item.condition === null && !item.blueprint ? { text: 'Change the amount…', run: () => changeAmount(item, run) } : null,
+      item.condition !== null ? { text: 'Repair fully', disabled: item.condition >= 100, run: () => run('item-repair', { uid: item.uid }) } : null,
+      { text: 'Remove', danger: true, run: () => run('item-remove', { uid: item.uid }) },
+    ].filter(Boolean));
+    cell.onclick = menu;
+    cell.oncontextmenu = menu;
+    return cell;
+  };
+  const grid = (bag, name, columns) => {
+    const cells = Array.from({ length: Math.max(bag.size, ...bag.items.map((i) => i.slot + 1), 0) }, (_, i) => slot(bag.items.find((x) => x.slot === i)));
+    return el('div', { class: 'inv-section' }, el('h4', {}, name), el('div', { class: `rust-inv c${columns}` }, cells));
+  };
+  const empty = ![live.main, live.belt, live.wear].some((b) => b.items.length);
+  return el('div', {},
+    el('div', { class: 'rust-invs' }, grid(live.main, 'Inventory', 6), el('div', {}, grid(live.wear, 'Wearing', 4), grid(live.belt, 'Hotbar', 6))),
+    el('div', { class: 'row' }, el('span', { class: 'muted small grow' }, 'Press an item to change, repair or remove it.'),
+      el('button', { class: 'btn btn-ghost', type: 'button', disabled: empty, onclick: async () => {
+        if (await confirmDialog('Everything they carry and wear is gone for good.', { title: 'Empty the inventory?', confirmText: 'Empty it' })) run('clear');
+      } }, 'Empty inventory')));
+}
+
+async function changeAmount(item, run) {
+  const answer = await fileNameDialog(`How many ${item.name}?`, String(item.amount));
+  if (answer === null) return;
+  const amount = Number(answer);
+  if (!Number.isInteger(amount) || amount < 1 || amount > 1000000) return toast('Type a whole number from 1 to 1000000.', true);
+  run('item-amount', { uid: item.uid, amount });
+}
+
+function openRustPlayerMenu(event, player, extra = []) {
+  const s = current();
+  const running = s && s.status === 'running';
+  const online = running && player.online;
+  const linked = Boolean((state.rustJoin[s.id] || {}).linked) || Boolean(player.live) || Boolean(player.inWorld);
+  // With plugins on, people who are asleep in the world can be moved too.
+  const movable = online || (running && linked);
+  const busy = s && ['starting', 'stopping'].includes(s.status);
+  const others = state.playerList.filter((x) => (x.online || (linked && x.lastPlayed)) && x.uuid !== player.uuid).slice(0, 6);
+  const ask = (text, message, action, danger = true) => async () => {
+    if (await confirmDialog(message, { title: text, confirmText: text, danger })) { await playerDo(player, action, {}); loadPlayers(); }
+  };
+  const act = (action, args = {}) => async () => { await playerDo(player, action, args); loadPlayers(); };
+  rustMenu(event, [
+    { label: `${player.name} · ${online ? 'online' : player.inWorld || player.live ? 'asleep' : 'offline'}` },
+    ...extra,
+    extra.length ? null : { text: 'Show on the map', disabled: !running, run: () => RustMapView.showPlayer(player.steamId) },
+    player.role === 'owner' ? { text: 'Remove admin', disabled: busy, run: act('deop') }
+      : { text: 'Make admin', disabled: busy, run: ask('Make admin', `Make ${player.name} an admin? Admins can use every command, including giving items and flying.`, 'op', false) },
+    player.whitelisted ? { text: 'Remove from friends list', danger: true, run: async () => { await attempt(() => api.whitelistRemove(s.id, player.steamId)); loadPlayers(); } }
+      : { text: 'Add to friends list', run: () => addRustFriend(player.steamId) },
+    { text: 'Open Steam profile', run: () => attempt(() => api.openExternal(`https://steamcommunity.com/profiles/${player.steamId}`)) },
+    { label: 'Teleport' },
+    ...others.map((o) => ({ text: `Send to ${o.name}`, disabled: !movable, run: act('tp-to', { target: o.steamId }) })),
+    ...others.map((o) => ({ text: `Bring ${o.name} here`, disabled: !movable, run: act('tp-from', { target: o.steamId }) })),
+    others.length ? { label: 'Moderation' } : { label: 'Nobody else to send them to' },
+    { text: 'Kill', disabled: !online, danger: true, run: ask('Kill', `Kill ${player.name}? They drop what they carry and respawn.`, 'kill') },
+    { text: 'Kick', disabled: !online, danger: true, run: ask('Kick', `Kick ${player.name}? They can join again.`, 'kick') },
+    player.banned ? { text: 'Unban', disabled: busy, run: act('pardon') }
+      : { text: 'Ban', disabled: busy, danger: true, run: ask('Ban', `Ban ${player.name}? They can no longer join until you unban them.`, 'ban') },
+  ].filter((x) => x !== undefined && x !== null));
 }
 
 // ---------- settings ----------
@@ -354,19 +550,12 @@ async function loadRustSettings() {
   $('rust-max').value = v.maxPlayers;
   $('rust-port').value = v.port;
   $('rust-mode').value = v.gameMode;
-  $('rust-pvp').checked = !v.pve;
-  $('rust-decay').checked = v.decay;
-  $('rust-radiation').checked = v.radiation;
-  $('rust-events').checked = v.events;
+  $('rust-banner').value = v.headerImage;
+  $('rust-url').value = v.url;
   $('rust-openport').checked = v.openPort;
   $('rust-listed').checked = v.listed;
   $('rust-autorestart').checked = s.autoRestart !== false;
   $('rust-saved').textContent = '';
-  $('rust-world-size').value = v.worldSize;
-  $('rust-world-seed').value = '';
-  $('rust-world-now').textContent = `Now: size ${v.worldSize}, seed ${v.seed}${v.hasWorld ? '' : ' (built on the next start)'}.`;
-  $('rust-world-new').disabled = ['starting', 'running', 'stopping', 'installing'].includes(s.status);
-  $('rust-world-note').textContent = $('rust-world-new').disabled ? 'Stop the server first.' : '';
 }
 
 async function saveRustSettings(event) {
@@ -379,10 +568,8 @@ async function saveRustSettings(event) {
       maxPlayers: $('rust-max').value,
       port: $('rust-port').value,
       gameMode: $('rust-mode').value,
-      pve: !$('rust-pvp').checked,
-      decay: $('rust-decay').checked,
-      radiation: $('rust-radiation').checked,
-      events: $('rust-events').checked,
+      headerImage: $('rust-banner').value.trim(),
+      url: $('rust-url').value.trim(),
       openPort: $('rust-openport').checked,
       listed: $('rust-listed').checked,
     });
@@ -395,21 +582,65 @@ async function saveRustSettings(event) {
   $('rust-saved').textContent = s.status !== 'running' ? 'Saved.' : saved.needsRestart ? 'Saved. Restart the server for the port and game mode changes.' : 'Saved, and already active on the server.';
 }
 
+// ---------- a new map ----------
+
+async function loadRustWorld() {
+  const s = current();
+  const v = await attempt(() => api.rustSettings(s.id));
+  if (!v || !isRust() || s.id !== state.selectedId) return;
+  state.rustWorldKind = v.customMap ? 'link' : 'made';
+  $('rust-world-size').value = v.worldSize;
+  $('rust-world-seed').value = '';
+  $('rust-world-link').value = v.customMap ? v.customMap.url : '';
+  $('rust-world-now').textContent = v.customMap ? `Now: "${v.customMap.name}" from a link.` : `Now: size ${v.worldSize}, seed ${v.seed}${v.hasWorld || ['running', 'starting'].includes(s.status) ? '' : ', built on the next start'}.`;
+  renderRustWorldKind();
+  renderRustActions();
+}
+
+function renderRustWorldKind() {
+  const kind = state.rustWorldKind;
+  const s = current();
+  fill($('rust-world-kind'), [['made', 'Made for me'], ['link', 'From a link']].map(([id, text]) => el('button', { type: 'button', class: `chip${kind === id ? ' on' : ''}`, 'aria-pressed': String(kind === id), onclick: () => { state.rustWorldKind = id; renderRustWorldKind(); } }, text)));
+  $('rust-world-made').classList.toggle('hidden', kind === 'link');
+  $('rust-world-linked').classList.toggle('hidden', kind !== 'link');
+  const locked = ['starting', 'running', 'stopping', 'installing'].includes(s.status);
+  $('rust-world-new').disabled = locked;
+  $('rust-world-note').textContent = locked ? 'Stop the server first.' : '';
+}
+
 async function startNewRustWorld() {
   const s = current();
+  const linked = state.rustWorldKind === 'link';
   const size = Number($('rust-world-size').value);
   const seed = $('rust-world-seed').value.trim();
-  if (!Number.isInteger(size) || size < 1000 || size > 6000) return toast('Set the map size to a number from 1000 to 6000.', true);
-  if (seed && !(/^\d{1,10}$/.test(seed) && Number(seed) <= 2147483647)) return toast('A map seed is a number from 0 to 2147483647.', true);
+  const mapLink = $('rust-world-link').value.trim();
+  if (linked && !/^https?:\/\/\S+$/i.test(mapLink)) return toast('Paste the link to the map.', true);
+  if (!linked && (!Number.isInteger(size) || size < 1000 || size > 6000)) return toast('Set the map size to a number from 1000 to 6000.', true);
+  if (!linked && !goodSeed(seed)) return toast('A map seed is a number from 0 to 2147483647.', true);
   const wipe = $('rust-world-blueprints').checked;
   if (!(await confirmDialog(`Start "${s.name}" over on a new map? Every base, item and player position is removed${wipe ? ', and everyone forgets their blueprints' : '; learned blueprints stay'}. A backup is saved first, so you can go back from the Backups tab.`, { title: 'Start a new map?', confirmText: 'Start new map' }))) return;
   const button = $('rust-world-new');
   button.disabled = true;
-  $('rust-world-note').textContent = 'Saving a backup first…';
-  const done = await attempt(() => api.newRustWorld(s.id, { worldSize: size, seed, resetBlueprints: wipe }));
+  $('rust-world-note').textContent = linked ? 'Checking the map, then saving a backup…' : 'Saving a backup first…';
+  const done = await attempt(() => api.newRustWorld(s.id, { ...(linked ? { mapLink } : { worldSize: size, seed }), resetBlueprints: wipe }));
   if (done) toast('Ready. The new map is built on the next start.');
   await refreshServers();
-  loadRustSettings();
+  loadRustWorld();
+  if (done) RustMapView.open(s.id);
+}
+
+/** Opens the task form with a weekly new map filled in. */
+function planRustWorld() {
+  switchTab('backups');
+  $('task-name').value = 'New map';
+  $('task-type').value = 'new-map';
+  $('task-frequency').value = 'weekly';
+  $('task-day').value = '4';
+  $('task-time').value = '18:00';
+  $('task-warning').value = '15';
+  updateTaskFields();
+  $('task-form').scrollIntoView({ block: 'center' });
+  $('task-name').focus();
 }
 
 // ---------- actions for everyone ----------
@@ -418,15 +649,30 @@ function renderRustActions() {
   const s = current();
   if (!isRust()) return;
   const running = s.status === 'running';
-  const act = (label, action, done) => el('button', { class: 'btn', type: 'button', disabled: !running, onclick: async () => {
-    const r = await attempt(() => api.rustServerAction(s.id, action));
-    if (r !== undefined) toast(done);
+  const act = (label, action, done, args) => el('button', { class: 'chip', type: 'button', disabled: !running, onclick: async () => {
+    const r = await attempt(async () => { await api.rustServerAction(s.id, action, args); return true; });
+    if (r) { toast(done); RustMapView.refresh(); }
   } }, label);
+  const group = (name, ...buttons) => el('div', { class: 'act-group' }, el('span', { class: 'rule-label' }, name), el('div', { class: 'chips' }, buttons));
   fill($('rust-action-buttons'),
-    act('Save the world now', 'save', 'World saved'),
-    act('Make it morning', 'day', 'It is 9:00 in the game'),
-    act('Make it night', 'night', 'It is 21:00 in the game'));
+    group('Time', act('Morning', 'day', 'It is 9:00 in the game'), act('Night', 'night', 'It is 21:00 in the game'),
+      act('Stop the clock', 'freeze-time', 'Time stands still', { on: true }), act('Let time run', 'freeze-time', 'Time runs again', { on: false })),
+    group('Weather', act('Clear', 'weather', 'Clear sky', { scene: 'Clear' }), act('Clouds', 'weather', 'Clouds are coming', { scene: 'Overcast' }), act('Fog', 'weather', 'Fog is coming', { scene: 'Fog' }),
+      act('Rain', 'weather', 'Rain is coming', { scene: 'RainHeavy' }), act('Storm', 'weather', 'A storm is coming', { scene: 'Storm' }), act('Dust', 'weather', 'Dust is coming', { scene: 'Dust' }), act('By itself', 'weather', 'The weather changes by itself again', {})),
+    group('Send now', act('Airdrop', 'airdrop', 'A plane is on its way'), act('Attack helicopter', 'heli', 'The helicopter is on its way'), act('Cargo ship', 'cargo', 'The cargo ship is on its way'),
+      act('Chinook', 'chinook', 'The Chinook is on its way'), act('Bradley', 'bradley', 'Bradley is on the roads'), act('Patrol boats', 'boats', 'Patrol boats are at sea'), act('Travelling vendor', 'vendor', 'The vendor is on the road'), act('Christmas presents', 'christmas', 'Presents are out')),
+    group('World', act('Save now', 'save', 'World saved')));
   $('rust-msg').disabled = !running;
+}
+
+/** The server started, stopped or finished loading plugins: bring the open tab up to date. */
+function refreshRustTab() {
+  const open = (name) => !$(`tab-${name}`).classList.contains('hidden');
+  const id = state.selectedId;
+  if (open('world')) { RustMapView.open(id); renderRustWorldKind(); renderRustActions(); }
+  if (open('mods')) RustPluginsView.open(id);
+  if (open('rules')) RustRulesView.reload();
+  if (open('players')) loadPlayers();
 }
 
 function wireRust() {
@@ -434,14 +680,18 @@ function wireRust() {
   $('rustnew-form').addEventListener('input', (e) => { if (e.target.id) e.target.dataset.touched = '1'; checkRustForm(); });
   $('rust-settings-form').onsubmit = saveRustSettings;
   $('rust-world-new').onclick = startNewRustWorld;
+  $('rust-world-plan').onclick = planRustWorld;
   $('rust-msg-form').onsubmit = async (e) => {
     e.preventDefault();
     const text = $('rust-msg').value.trim();
     if (!text) return;
-    if ((await attempt(() => api.rustServerAction(state.selectedId, 'message', { text }))) !== undefined) {
+    if ((await attempt(async () => { await api.rustServerAction(state.selectedId, 'message', { text }); return true; })) === true) {
       $('rust-msg').value = '';
       toast('Message sent');
     }
   };
+  RustMapView.wire();
+  RustPluginsView.wire();
+  RustRulesView.wire();
   api.onRust((id) => { if (id === state.selectedId) loadRustJoin(id); });
 }

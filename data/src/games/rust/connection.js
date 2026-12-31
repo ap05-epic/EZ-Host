@@ -28,8 +28,9 @@ function blockedBy({ publicIp, routerIp }) {
 }
 
 class RustConnection {
-  constructor({ id, port, extraPorts = [], auto = true, confirmedIp = null, onChange = () => {}, log = () => {}, net: network = net }) {
-    Object.assign(this, { id, port, extraPorts, auto, confirmedIp, onChange, log, net: network });
+  /** `webPort`: the TCP port of the invite page, which may fail to open without stopping the game. */
+  constructor({ id, port, extraPorts = [], webPort = null, auto = true, confirmedIp = null, onChange = () => {}, log = () => {}, net: network = net }) {
+    Object.assign(this, { id, port, extraPorts, webPort, auto, confirmedIp, onChange, log, net: network });
     this.router = null;
     this.opened = [];
     this.closed = false;
@@ -76,14 +77,15 @@ class RustConnection {
         try {
           for (const port of [this.port, ...this.extraPorts]) {
             await router.open(port, 'EZ Host Rust');
-            if (!this.opened.includes(port)) this.opened.push(port);
+            this.note(port, 'UDP');
           }
+          const web = this.webPort ? await router.open(this.webPort, 'EZ Host invite page', 'TCP').then(() => this.note(this.webPort, 'TCP'), () => false) : false;
           // Stopped while the router was answering: do not leave the port open.
           if (this.closed) {
             await this.release();
             return this.state;
           }
-          return this.set('open', { ...base, publicIp: publicIp || routerIp, automatic: true });
+          return this.set('open', { ...base, publicIp: publicIp || routerIp, automatic: true, web: web !== false });
         } catch (err) {
           this.log(`Your router did not open port ${this.port}: ${err.message}`);
           if (err.code === 718) return this.set('conflict', base);
@@ -92,6 +94,11 @@ class RustConnection {
     }
     if (base.confirmed) return this.set('open', { ...base, message: 'A friend has joined from outside your home before, so the port is open.' });
     return this.set('manual', base);
+  }
+
+  note(port, protocol) {
+    if (!this.opened.some((o) => o.port === port && o.protocol === protocol)) this.opened.push({ port, protocol });
+    return true;
   }
 
   /** Someone from outside this network joined: proof that the port works. */
@@ -110,8 +117,12 @@ class RustConnection {
   }
 
   async release() {
-    const ports = this.opened.splice(0);
-    for (const port of ports) if (this.router) await this.router.close(port).catch(() => {});
+    for (const { port, protocol } of this.opened.splice(0)) if (this.router) await this.router.close(port, protocol).catch(() => {});
+  }
+
+  /** Someone opened the invite page from outside: proof that its port works. */
+  confirmWeb(ip) {
+    if (!this.net.isPrivate(ip) && !this.state.web) this.set(this.state.state, { web: true, message: this.state.message });
   }
 
   /** Close the port again when the server stops. */

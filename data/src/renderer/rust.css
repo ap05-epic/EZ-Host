@@ -1,0 +1,203 @@
+/* Rust screens: the live map, plugins, rules, inventories and the new-server page.
+   Colours come from each theme's own tokens; only the marks on the map have
+   their own, because they must stay readable on top of a picture. */
+
+:root {
+  --rmap-sea: #10232c;
+  --rmap-badge: rgba(10, 12, 15, 0.86);
+  --rmap-shade: rgba(5, 7, 9, 0.85);
+  --rmap-line: rgba(255, 255, 255, 0.10);
+  --rmap-label: rgba(255, 255, 255, 0.38);
+  --rmap-text: #f1f3f5;
+  --rmap-quiet: #b3bac4;
+  --rmap-safe: #7fe3b0;
+  --rmap-sleepers: #97a0ad;
+  --rmap-bases: #8fb8ff;
+  --rmap-bags: #c9a9ff;
+  --rmap-shops: #7fe3b0;
+  --rmap-vehicles: #ffd37a;
+  --rmap-events: #ff7d6b;
+  --rmap-bodies: #c5ccd6;
+  --rmap-font: 'Segoe UI', system-ui, sans-serif;
+  --vital-health: #7fae4b;
+  --vital-food: #d0803f;
+  --vital-water: #4a93c9;
+}
+html[data-theme="hud"] { --rmap-font: 'Barlow', 'Segoe UI', sans-serif; }
+
+/* ---------- small parts used on every Rust tab ---------- */
+.view.wide { max-width: 1500px; }
+/* The share card is one line on every tab but Friends' setup, and gone on the map, which needs the room. */
+.rust-compact .share-card { padding-top: 10px; padding-bottom: 10px; }
+.rust-compact .share-card > :is(h2, details), .rust-compact #online-box > :not(.address-big, .notice) { display: none; }
+.rust-compact .address-big { padding: 4px 4px 4px 14px; border-color: var(--border); }
+.rust-compact #online-box .address-big code { font-size: 15px; }
+.rust-compact .share-card:not(:has(.address-big, .notice)), .rust-map-open .share-card { display: none; }
+#rust-invite { display: flex; flex-direction: column; gap: 10px; }
+#rust-invite p { margin: 0; }
+.stack { display: flex; flex-direction: column; gap: 10px; }
+.form .stack label, .form label.checkbox { flex-direction: row; align-items: flex-start; }
+.form .stack label input, .form label.checkbox input { margin-top: 3px; flex-shrink: 0; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.chip { display: inline-flex; align-items: center; gap: 6px; padding: 5px 10px; border: 1px solid var(--border); border-radius: 999px; background: transparent; color: var(--muted); font: inherit; font-size: 12.5px; cursor: pointer; white-space: nowrap; }
+.chip:hover:not(:disabled) { color: var(--text); border-color: var(--muted); }
+.chip.on { color: var(--text); border-color: var(--accent); background: var(--accent-soft); }
+.chip:disabled { opacity: .45; cursor: not-allowed; }
+.segmented { display: inline-flex; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; flex-shrink: 0; }
+.segmented button { padding: 5px 9px; border: 0; border-left: 1px solid var(--border); background: transparent; color: var(--muted); font: inherit; font-size: 12px; cursor: pointer; white-space: nowrap; }
+.segmented button:first-child { border-left: 0; }
+.segmented button:hover { color: var(--text); }
+.segmented button.on { background: var(--accent-soft); color: var(--text); box-shadow: inset 0 -2px 0 var(--accent); }
+.badge.good { background: var(--accent-soft); color: var(--accent); }
+.link-btn { padding: 0; border: 0; background: none; color: var(--accent); font: inherit; font-size: 11px; cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }
+.clip { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chip-item { width: 18px; height: 18px; margin: -3px 0; object-fit: contain; }
+#player-menu { max-height: calc(100vh - 16px); overflow-y: auto; }
+html[data-game="rust"] #player-menu button:disabled { opacity: .38; cursor: default; background: none; }
+#player-menu.two { display: grid; grid-template-columns: 1fr 1fr; }
+#player-menu.two > :is(.menu-label, hr) { grid-column: 1 / -1; }
+#player-menu.two.hidden { display: none; }
+.rust-face img { display: block; object-fit: cover; image-rendering: auto; border-radius: 4px; }
+.rust-face img.asleep { filter: grayscale(1) brightness(.75); }
+.rust-face .icon-fallback { border-radius: 4px; }
+
+/* ---------- live map ---------- */
+.rmap { display: grid; grid-template-columns: minmax(0, 1fr) 270px; gap: 14px; align-items: stretch; }
+.rmap-card { padding: 12px; }
+.rmap-stage { position: relative; height: clamp(420px, calc(100vh - 390px), 900px); overflow: hidden; border: 1px solid var(--border); border-radius: 8px; background: var(--rmap-sea); }
+#rmap-canvas { display: block; width: 100%; height: 100%; cursor: grab; touch-action: none; }
+#rmap-canvas.pointing { cursor: pointer; }
+#rmap-canvas.dragging { cursor: grabbing; }
+.rmap-clock, .rmap-coords, .rmap-tip, .rmap-zoom button { background: var(--rmap-badge); color: var(--rmap-text); border: 1px solid var(--rmap-line); border-radius: 6px; }
+.rmap-clock { position: absolute; top: 10px; left: 10px; display: flex; align-items: center; gap: 8px; padding: 5px 10px; font-size: 14px; font-variant-numeric: tabular-nums; pointer-events: none; }
+.rmap-clock .sun, .rmap-clock .moon { width: 11px; height: 11px; border-radius: 50%; }
+.rmap-clock .sun { background: var(--rmap-vehicles); box-shadow: 0 0 8px var(--rmap-vehicles); }
+.rmap-clock .moon { box-shadow: inset -4px 0 0 0 var(--rmap-text); }
+.rmap-zoom { position: absolute; top: 10px; right: 10px; display: flex; flex-direction: column; gap: 4px; }
+.rmap-zoom button { width: 32px; height: 32px; display: grid; place-items: center; font-size: 17px; line-height: 1; cursor: pointer; }
+.rmap-zoom button:hover { border-color: var(--accent); }
+.rmap-coords { position: absolute; left: 10px; bottom: 10px; padding: 3px 8px; font-size: 12px; font-variant-numeric: tabular-nums; pointer-events: none; }
+.rmap-coords:empty { display: none; }
+.rmap-tip { position: absolute; z-index: 2; max-width: 280px; padding: 7px 10px; display: flex; flex-direction: column; gap: 2px; font-size: 12.5px; pointer-events: none; }
+.rmap-tip span { color: var(--rmap-quiet); font-size: 12px; }
+.rmap-empty { position: absolute; inset: 0; display: grid; place-items: center; padding: 20px; background: var(--bg); }
+.rmap-empty-box { max-width: 380px; text-align: center; display: flex; flex-direction: column; align-items: center; gap: 10px; color: var(--muted); }
+.rmap-empty-box strong { color: var(--text); font-size: 17px; }
+.rmap-icon { width: 15px; height: 15px; flex-shrink: 0; fill: currentColor; }
+.rmap-icon.bases { color: var(--rmap-bases); }
+.rmap-icon.bags { color: var(--rmap-bags); }
+.rmap-icon.shops { color: var(--rmap-shops); }
+.rmap-icon.vehicles { color: var(--rmap-vehicles); }
+.rmap-icon.events { color: var(--rmap-events); }
+.rmap-icon.bodies { color: var(--rmap-bodies); }
+.rmap-side { gap: 8px; align-content: start; }
+.rmap-side h3:not(:first-child) { margin-top: 10px; }
+.rmap-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; max-height: 340px; overflow-y: auto; }
+.rmap-list li { display: flex; align-items: center; gap: 10px; padding: 7px 8px; border-radius: 6px; cursor: pointer; min-width: 0; }
+.rmap-list li:hover { background: var(--panel-2); }
+.rmap-list li.active { background: var(--accent-soft); }
+.rmap-list li.note { padding: 4px 8px; color: var(--muted); font-size: 12px; cursor: default; background: none; }
+.rmap-list .grow { display: flex; flex-direction: column; }
+.rmap-list .pname { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rust-under-map { align-items: start; }
+.rust-under-map .form { max-width: none; }
+.act-groups { display: flex; flex-direction: column; gap: 14px; }
+.act-group { display: flex; flex-direction: column; gap: 6px; }
+@media (max-width: 1150px) {
+  .rmap { grid-template-columns: 1fr; }
+  .rust-under-map, #tab-rules > .grid-2 { grid-template-columns: 1fr; }
+}
+
+/* ---------- presets ---------- */
+.preset-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 10px; }
+.preset { display: flex; flex-direction: column; gap: 6px; padding: 14px; text-align: left; border: 1px solid var(--border); border-radius: var(--radius); background: var(--panel-2); color: var(--text); font: inherit; cursor: pointer; }
+.preset:hover { border-color: var(--muted); }
+.preset.selected { border-color: var(--accent); background: var(--accent-soft); box-shadow: inset 3px 0 0 var(--accent); }
+.preset-name { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-weight: 600; font-size: 15px; }
+.preset .small { line-height: 1.5; }
+
+/* ---------- rules ---------- */
+.rate { display: flex; align-items: center; gap: 10px; padding: 9px 0; border-top: 1px solid var(--border); }
+.rate:first-child { border-top: 0; }
+.rate .grow { display: flex; flex-direction: column; gap: 2px; }
+.rate .quick { display: flex; gap: 4px; }
+.rate .quick .chip { padding: 4px 7px; }
+.rate input.count { width: 72px; flex-shrink: 0; }
+#rules-rates-note { margin-bottom: 6px; }
+#rules-rates + h3 { margin-top: 18px; }
+#rules-day .plug-fields { grid-template-columns: 1fr 1fr; }
+#rules-day p { margin: 8px 0 0; }
+.rule-stack { display: flex; flex-direction: column; gap: 5px; }
+.with-unit { display: flex; align-items: center; gap: 8px; }
+.with-unit .unit { color: var(--muted); font-size: 12px; min-width: 18px; }
+.changed-count { margin-left: 10px; color: var(--accent); font-size: 11px; font-weight: 500; }
+#rules-search { max-width: 340px; }
+.save-bar { position: sticky; bottom: -26px; z-index: 5; display: flex; align-items: center; gap: 10px; padding: 12px 16px; border: 1px solid var(--accent); border-radius: var(--radius); background: var(--panel-2); box-shadow: 0 -10px 30px rgba(0, 0, 0, .35); }
+
+/* ---------- plugins ---------- */
+.plug-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.plug-empty { padding: 14px 0; color: var(--muted); }
+.plug-row { border-top: 1px solid var(--border); }
+.plug-row:first-child { border-top: 0; }
+.plug-row.off .plug-title, .plug-row.off .plug-icon { opacity: .55; }
+.plug-line { display: flex; align-items: center; gap: 12px; padding: 11px 0; }
+.plug-line .badge { margin: 0; }
+.plug-title { font-weight: 600; display: flex; align-items: baseline; flex-wrap: wrap; gap: 2px 8px; }
+.plug-icon { width: 38px; height: 38px; border-radius: 6px; flex-shrink: 0; object-fit: cover; background: var(--panel-3); }
+.plug-icon.letter { display: grid; place-items: center; color: var(--muted); font-weight: 700; font-size: 16px; }
+.plug-more { display: flex; flex-direction: column; gap: 16px; padding: 4px 0 18px 50px; }
+.plug-more h4 { margin: 0 0 6px; font-size: 13px; }
+.plug-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
+.plug-right { display: flex; align-items: center; gap: 10px; padding: 5px 0; font-size: 13px; }
+.plug-rest summary { padding: 6px 0; color: var(--muted); font-size: 13px; cursor: pointer; }
+.plug-found { margin: 14px 0 10px; }
+.plug-right .grow { overflow-wrap: anywhere; }
+.plug-settings textarea.code { font-family: Consolas, 'Cascadia Mono', monospace; font-size: 12.5px; }
+.plug-settings > .row { margin-top: 12px; }
+.plug-form { display: flex; flex-direction: column; gap: 10px; max-height: 520px; overflow-y: auto; padding-right: 6px; }
+.plug-fields { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 12px 18px; align-items: end; }
+.plug-fields .checkbox { align-items: flex-start; align-self: center; font-size: 13px; }
+.plug-field { display: flex; flex-direction: column; gap: 5px; font-size: 13px; }
+.plug-group-body { display: flex; flex-direction: column; gap: 10px; padding: 4px 0 14px; }
+.plug-group { margin: 16px 0 8px; font-size: 13px; color: var(--muted); }
+#plug-results > .plug-group:first-child { margin-top: 4px; }
+.plug-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(330px, 1fr)); gap: 10px; }
+.plug-card { display: flex; align-items: flex-start; gap: 12px; padding: 12px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--panel-2); min-width: 0; }
+.plug-card p { overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.plug-card .badge { margin: 4px 0 0; }
+#plug-results > .row { margin-top: 12px; }
+@media (max-width: 1000px) { .plug-cols { grid-template-columns: 1fr; } .plug-more { padding-left: 0; } }
+
+/* ---------- a player ---------- */
+.vitals { display: flex; flex-direction: column; gap: 8px; margin-top: 6px; }
+.vital-row { display: grid; grid-template-columns: 60px minmax(0, 1fr) 84px; align-items: center; gap: 12px; font-size: 13px; }
+.vital-number { font-variant-numeric: tabular-nums; }
+input[type=range].vital { --tone: var(--accent); appearance: none; height: 10px; border-radius: 5px; background: linear-gradient(90deg, var(--tone) var(--fill, 0%), var(--panel-3) var(--fill, 0%)); cursor: pointer; }
+input[type=range].vital::-webkit-slider-thumb { appearance: none; width: 4px; height: 18px; border-radius: 2px; background: var(--text); }
+input[type=range].vital.health { --tone: var(--vital-health); }
+input[type=range].vital.food { --tone: var(--vital-food); }
+input[type=range].vital.water { --tone: var(--vital-water); }
+.rust-invs { display: flex; flex-wrap: wrap; gap: 6px 26px; }
+.rust-inv { display: grid; gap: 4px; grid-template-columns: repeat(6, 58px); }
+.rust-inv.c4 { grid-template-columns: repeat(4, 58px); }
+.rslot { position: relative; width: 58px; height: 58px; padding: 0; border: 1px solid var(--border); border-radius: 3px; background: var(--panel-2); color: var(--text); overflow: hidden; }
+.rslot.filled { cursor: pointer; background: var(--panel-3); }
+.rslot.filled:hover { border-color: var(--accent); }
+.rslot.blueprint { background: color-mix(in srgb, var(--info) 28%, var(--panel-3)); }
+.rslot img { position: absolute; inset: 5px; width: calc(100% - 10px); height: calc(100% - 10px); object-fit: contain; }
+.rslot-name { position: absolute; inset: 4px; display: grid; place-items: center; font-size: 9.5px; line-height: 1.15; text-align: center; overflow: hidden; }
+.rslot-count { position: absolute; right: 3px; bottom: 1px; font-size: 11.5px; font-weight: 600; text-shadow: 0 1px 2px #000, 0 0 3px #000; }
+.rslot-wear { position: absolute; left: 0; bottom: 0; width: 3px; background: var(--rmap-safe); }
+.rslot-wear.low { background: var(--danger); }
+.player-head .rust-face img { width: auto; height: auto; }
+
+/* ---------- square corners in the two sharp themes ---------- */
+html:is([data-theme="hud"], [data-theme="cyberpunk"]) :is(.chip, .segmented, .preset, .rmap-stage, .rmap-clock, .rmap-coords, .rmap-tip, .rmap-zoom button, .rmap-list li, .plug-icon, .plug-card, .save-bar, .rslot, .rust-face img, .rust-face .icon-fallback, .vital) { border-radius: 0; }
+html[data-theme="hud"] :is(.chip, .segmented button, .rmap-clock, .rmap-coords, .changed-count, .vital-number, .rslot-count) { font-family: var(--mono); }
+html[data-theme="hud"] .preset-name { font-family: 'Rajdhani', 'Segoe UI', sans-serif; font-size: 17px; letter-spacing: .03em; }
+
+/* Ten tabs: keep them on one row in a smaller window. */
+@media (max-width: 1360px) {
+  html[data-game="rust"] .tab { padding-inline: 9px; }
+  html[data-theme="hud"][data-game="rust"] .tab { letter-spacing: 0.07em; }
+}

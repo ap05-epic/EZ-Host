@@ -47,7 +47,8 @@ function readServerCfg(file) {
  * Change settings in server.cfg and leave every other line alone, so lines the
  * host added by hand stay. A null value removes the setting.
  */
-function writeServerCfg(file, patch) {
+function writeServerCfg(file, patch, { create = true } = {}) {
+  if (!create && !fs.existsSync(file)) return;
   const left = new Map(Object.entries(patch).map(([k, v]) => [k.toLowerCase(), [k, v]]));
   const lines = readText(file).split(/\r?\n/);
   while (lines.length && !lines[lines.length - 1].trim()) lines.pop();

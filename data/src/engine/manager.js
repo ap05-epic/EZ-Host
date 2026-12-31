@@ -1378,7 +1378,7 @@ class ServerManager extends EventEmitter {
   // ---------- remote control (RCON) ----------
 
   /** Run a command on a running server and return its output. */
-  async rcon(id, command, retried = false) {
+  async rcon(id, command, retried = false, options = {}) {
     const proc = this.processes.get(id);
     if (!proc || !proc.child) throw new Error('Start the server first');
     if (proc.status !== 'running') throw new Error('Wait until the server has finished starting');
@@ -1396,17 +1396,17 @@ class ServerManager extends EventEmitter {
       this.rcons.set(id, client);
     }
     try {
-      return await client.command(command);
+      return await client.command(command, options);
     } catch (err) {
       client.close();
       this.rcons.delete(id);
       // Minecraft 26.3 drops RCON connections that sit idle for a couple of
       // seconds; reconnect once and try again.
-      if (!retried && /closed|not connected|ECONNRESET|EPIPE/i.test(err.message)) return this.rcon(id, command, true);
+      if (!retried && /closed|not connected|ECONNRESET|EPIPE/i.test(err.message)) return this.rcon(id, command, true, options);
       // Zomboid and Rust can take a few seconds to listen after they report that they started.
       if (/ECONNREFUSED/.test(err.message) && (retried === false || typeof retried === 'number') && (Number(retried) || 0) < 5 && this.gameOf(id) !== 'minecraft') {
         await new Promise((r) => setTimeout(r, 2000));
-        return this.rcon(id, command, (Number(retried) || 0) + 1);
+        return this.rcon(id, command, (Number(retried) || 0) + 1, options);
       }
       throw err;
     }
@@ -2244,7 +2244,7 @@ class ServerManager extends EventEmitter {
     if (!Array.isArray(input) || input.length > 50) throw new Error('You can save up to 50 scheduled tasks');
     const ids = new Set(input.map((task) => task.id).filter((value) => typeof value === 'string' && /^[a-z0-9-]{1,80}$/.test(value)));
     const tasks = input.map((task) => {
-      const type = ['backup', 'restart', 'start', 'stop', 'command'].includes(task.type) ? task.type : null;
+      const type = ['backup', 'restart', 'start', 'stop', 'command', ...(this.isRust(id) ? ['new-map'] : [])].includes(task.type) ? task.type : null;
       if (!type) throw new Error('Choose a supported scheduled action');
       const name = String(task.name || '').trim().slice(0, 64);
       if (!name) throw new Error('Every scheduled task needs a name');
@@ -2306,10 +2306,10 @@ class ServerManager extends EventEmitter {
       else if (task.type === 'start') await this.start(id);
       else if (task.type === 'stop') await this.stop(id);
       else if (task.type === 'command') this.sendCommand(id, task.command);
-      else if (task.type === 'restart') {
+      else if (task.type === 'restart' || task.type === 'new-map') {
         const wasRunning = this.isRunning(id);
         if (wasRunning && task.warningMinutes && !this.shuttingDown) {
-          const warning = `Server restart in ${task.warningMinutes} minute(s).`;
+          const warning = task.type === 'new-map' ? `A new map starts in ${task.warningMinutes} minute(s).` : `Server restart in ${task.warningMinutes} minute(s).`;
           if (this.isZomboid(id)) await this.rcon(id, `servermsg "${warning}"`).catch(() => {});
           else this.sendCommand(id, `say ${warning}`);
           const warningKey = `${id}:${task.id}`;
@@ -2319,8 +2319,11 @@ class ServerManager extends EventEmitter {
           });
         }
         if (this.shuttingDown) throw new Error('The app is shutting down');
-        if (this.isRunning(id)) await this.stop(id);
-        if (wasRunning) await this.start(id);
+        if (task.type === 'new-map') await this.rust.scheduledNewWorld(id);
+        else {
+          if (this.isRunning(id)) await this.stop(id);
+          if (wasRunning) await this.start(id);
+        }
       }
       const tasks = this.listTasks(id).map((saved) => saved.id === task.id ? { ...saved, lastRunAt: new Date().toISOString() } : saved);
       await this.updateConfig(id, { tasks });

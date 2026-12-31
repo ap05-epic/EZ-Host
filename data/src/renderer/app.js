@@ -126,11 +126,11 @@ function confirmDialog(message, { title = 'Are you sure?', confirmText = 'Contin
   });
 }
 
-function copyButton(text) {
+function copyButton(text, label = 'Copy') {
   return el('button', { class: 'btn', type: 'button', onclick: async () => {
     await attempt(() => api.copy(text));
-    toast(`Copied ${text}`);
-  } }, 'Copy');
+    toast(text.includes('\n') ? 'Copied. Paste it in a chat with your friends.' : `Copied ${text}`);
+  } }, label);
 }
 
 function showView(name) {
@@ -947,7 +947,8 @@ async function openServer(id) {
 
 function renderServer(s) {
   document.documentElement.dataset.game = s.game || 'minecraft';
-  document.querySelector('.tab[data-tab="world"]').textContent = s.game === 'zomboid' ? 'Map' : 'World';
+  document.querySelector('.tab[data-tab="world"]').textContent = s.game === 'zomboid' || s.game === 'rust' ? 'Map' : 'World';
+  document.querySelector('.tab[data-tab="mods"]').textContent = s.game === 'rust' ? 'Plugins' : 'Mods';
   if (s.startup) state.startup[s.id] = s.startup;
   else if (s.status !== 'starting') delete state.startup[s.id];
   $('srv-name').textContent = s.name;
@@ -999,7 +1000,7 @@ function renderStatus(s) {
         ? `${startup.label || 'Starting Minecraft server'}. Large Forge packs can take several minutes; Console shows the latest details.`
         : 'Loading mods and the world. Large modpacks can take several minutes.';
   } else if (s.status === 'running') {
-    help = players.length ? 'Players online:' : 'Your server is up. Share the address below with your friends.';
+    help = players.length ? 'Players online:' : s.game === 'rust' ? 'Your server is up. Send your friends the link from Friends\' setup.' : 'Your server is up. Share the address below with your friends.';
   } else if (s.status === 'stopping') {
     help = 'Saving the world…';
   } else if (s.crashed) {
@@ -1224,7 +1225,7 @@ const headUrl = (uuid, size = 64) => `https://mc-heads.net/avatar/${uuid}/${size
 
 /** A player head with a crown for OPs and a red dot for banned players. */
 function headEl(idOrName, size, { op = false, banned = false } = {}) {
-  if (String(idOrName).startsWith('rust:')) return rustHead(size, { op, banned });
+  if (String(idOrName).startsWith('rust:')) return rustFace(idOrName, size, { op, banned });
   // Zomboid players have no Minecraft skin; show a plain badge instead.
   if (String(idOrName).startsWith('zomboid:')) {
     const wrap = el('span', { class: 'head-wrap', title: op ? 'Admin' : banned ? 'Banned' : null }, el('span', { class: 'icon-fallback zb-head' }, '☣'));
@@ -1594,7 +1595,7 @@ async function removeItem(player, key, item) {
 async function playerDo(player, action, args) {
   const out = await attempt(() => api.playerAction(state.selectedId, player.uuid, action, args));
   if (out !== undefined) {
-    toast(out && out.trim() ? out.trim().split('\n')[0].slice(0, 120) : 'Done');
+    toast(typeof out === 'string' && out.trim() ? out.trim().split('\n')[0].slice(0, 120) : 'Done');
     await showPlayer(player.uuid, { quiet: true });
     if (action === 'op' || action === 'deop') loadPlayers();
   }
@@ -1749,7 +1750,7 @@ async function showPlayer(uuid, { quiet = false } = {}) {
   if ((current() && current().game === 'zomboid')) return showZomboidPlayer(uuid);
   if (isRust()) {
     // Refresh health and ping while the tab is open.
-    if (quiet) state.playerList = (await attempt(() => api.listPlayers(state.selectedId))) || state.playerList;
+    if (quiet) state.playerList = (await api.listPlayers(state.selectedId).catch(() => null)) || state.playerList;
     return showRustPlayer(uuid, { quiet });
   }
   state.playerUuid = uuid;
@@ -1962,6 +1963,7 @@ async function openPlayerMenu(event, player) {
 
 function closePlayerMenu() {
   $('player-menu').classList.add('hidden');
+  $('player-menu').classList.remove('two');
 }
 
 // ---------- world: pregeneration ----------
@@ -2251,7 +2253,7 @@ function renderBackups() {
       await attempt(() => api.saveTasks(s.id, state.tasks.filter((t) => t.id !== task.id).map((t) => t.chainTaskId === task.id ? { ...t, chainTaskId: null } : t)));
       await loadBackupsTasks();
     };
-    const type = { backup: 'Backup', restart: `Restart${task.warningMinutes ? ` (warn ${task.warningMinutes}m)` : ''}`, start: 'Start', stop: 'Stop', command: `Command: ${task.command}` }[task.type];
+    const type = { backup: 'Backup', restart: `Restart${task.warningMinutes ? ` (warn ${task.warningMinutes}m)` : ''}`, start: 'Start', stop: 'Stop', command: `Command: ${task.command}`, 'new-map': 'New map' }[task.type];
     return el('div', { class: 'task-row' }, enabled,
       el('div', { class: 'grow' }, el('strong', {}, task.name), el('div', { class: 'muted small' }, `${type} · ${task.frequency} at ${task.time}${task.frequency === 'weekly' ? ` · ${['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][task.dayOfWeek]}` : ''}${task.nextRunAt ? ` · next ${new Date(task.nextRunAt).toLocaleString()}` : ''}`)),
       chainSelect, run, remove
@@ -2263,7 +2265,7 @@ function updateTaskFields() {
   const type = $('task-type').value;
   const weekly = $('task-frequency').value === 'weekly';
   $('task-day-wrap').classList.toggle('hidden', !weekly);
-  $('task-warning-wrap').classList.toggle('hidden', type !== 'restart');
+  $('task-warning-wrap').classList.toggle('hidden', type !== 'restart' && type !== 'new-map');
   $('task-command-wrap').classList.toggle('hidden', type !== 'command');
 }
 
@@ -2483,14 +2485,26 @@ async function deleteServer(s) {
 
 function switchTab(name) {
   document.querySelectorAll('.tab').forEach((t) => t.classList.toggle('active', t.dataset.tab === name));
-  for (const tab of ['friends', 'players', 'mods', 'world', 'console', 'backups', 'files', 'tools', 'settings']) $(`tab-${tab}`).classList.toggle('hidden', name !== tab);
-  if (name === 'mods') {
+  for (const tab of ['friends', 'players', 'mods', 'world', 'rules', 'console', 'backups', 'files', 'tools', 'settings']) $(`tab-${tab}`).classList.toggle('hidden', name !== tab);
+  const rust = isRust();
+  $('view-server').classList.toggle('wide', rust && ['world', 'players'].includes(name));
+  $('view-server').classList.toggle('rust-map-open', rust && name === 'world');
+  $('view-server').classList.toggle('rust-compact', rust && name !== 'friends');
+  if (name === 'mods' && rust) RustPluginsView.open(state.selectedId);
+  else RustPluginsView.close();
+  if (name === 'rules' && rust) RustRulesView.open(state.selectedId);
+  else RustRulesView.close();
+  if (name === 'mods' && !rust) {
     loadMods();
     if (current() && current().game === 'zomboid') loadServerCollections();
   }
   if (name === 'tools') loadPerformance();
   if (name === 'settings') loadServerIcon();
-  if (name === 'world') loadWorld();
+  if (name === 'world' && rust) {
+    RustMapView.open(state.selectedId);
+    loadRustWorld();
+  } else RustMapView.close();
+  if (name === 'world' && !rust) loadWorld();
   else {
     if (typeof WorldMap !== 'undefined') WorldMap.close();
     ZbMap.close();
@@ -2501,7 +2515,8 @@ function switchTab(name) {
     // Keep online players' hearts and inventory fresh while the tab is open.
     state.playerTimer = setInterval(() => {
       const p = state.playerList.find((x) => x.uuid === state.playerUuid);
-      if (p && p.online && !document.hidden) showPlayer(p.uuid, { quiet: true });
+      // On a Rust server people stay in the world, asleep, after they leave.
+      if (p && (p.online || rust) && !document.hidden) showPlayer(p.uuid, { quiet: true });
     }, 5000);
   }
   if (name === 'settings') loadSettings();
@@ -2764,7 +2779,7 @@ async function loadCohostUi() {
   for (const id of ['status-lan', 'live-status-start', 'live-status-stop', 'live-status-open', 'live-status-copy']) $(id).classList.toggle('hidden', !hasPermission('settings'));
   $('disk-warning-limit').parentElement.classList.toggle('hidden', !hasPermission('settings'));
   $('disk-warning-save').classList.toggle('hidden', !hasPermission('settings'));
-  const tabPermissions = { friends: 'server', players: 'players', world: 'server', console: 'console', backups: 'backups', files: 'files', settings: 'settings' };
+  const tabPermissions = { friends: 'server', players: 'players', world: 'server', rules: 'settings', console: 'console', backups: 'backups', files: 'files', settings: 'settings' };
   for (const button of document.querySelectorAll('.tab')) {
     const permission = tabPermissions[button.dataset.tab];
     button.classList.toggle('hidden', Boolean(permission && !hasPermission(permission)));
@@ -3471,7 +3486,8 @@ function wire() {
     renderServerList();
     if (s && id === state.selectedId) {
       renderServer(s);
-      if (!$('tab-world').classList.contains('hidden')) loadWorld();
+      if (isRust()) refreshRustTab();
+      else if (!$('tab-world').classList.contains('hidden')) loadWorld();
     }
   });
   wireRust();
@@ -3518,7 +3534,7 @@ function wire() {
     loadServerIcon();
   };
   api.onMods((id) => {
-    if (id === state.selectedId && !$('tab-mods').classList.contains('hidden')) loadMods();
+    if (id === state.selectedId && !isRust() && !$('tab-mods').classList.contains('hidden')) loadMods();
   });
   api.onStartup((id, startup) => {
     if (startup.phase === 'ready' || startup.phase === 'failed' || startup.phase === 'stopping') delete state.startup[id];

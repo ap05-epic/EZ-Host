@@ -34,6 +34,8 @@ const NOISE = [/^Shader '.*fallback shader/, /^\s*$/, /^\[CrashSessionMarker\]/,
 const JOINED = /^(\S+?):\d+\/(\d{17})\/(.*) joined \[(\w+)\/(\d+)\]$/;
 const LEFT = /^(\S+?):\d+\/(\d{17})\/(.*) disconnecting: (.*)$/;
 const REJECTED = /^(\S+?):\d+\/(\d{17})\/(.*) Rejecting connection - (.*)$/;
+// The app's own plugin reports who it let in or turned away. Chat lines start with [CHAT], so they never match.
+const COMPANION = /^\[EZ Host\] EZHOST (\{.*\})$/;
 // Steam checks players again after they join; a failed check lands here.
 const AUTH_LOST = /^Kicking (\S+?):\d+\/(\d{17})\/(.*) \(Steam Status "(\w+)"\)/;
 
@@ -56,13 +58,14 @@ async function busyPort(port) {
 }
 
 class RustProcess extends EventEmitter {
-  constructor({ exe, installDir, args, logFile, port, rcon, lastStartMs = 0, newWorld = false }) {
+  constructor({ exe, installDir, args, logFile, port, rcon, env = {}, lastStartMs = 0, newWorld = false }) {
     super();
     this.exe = exe;
     this.installDir = installDir;
     this.args = args;
     this.logFile = logFile;
     this.port = port;
+    this.extraEnv = env;
     this.secret = rcon.password;
     this.rcon = new WebRcon(rcon);
     this.lastStartMs = lastStartMs;
@@ -135,6 +138,15 @@ class RustProcess extends EventEmitter {
     if (/^Restarting in \d+ seconds/.test(line)) this.restartRequested = true;
     if (/Server Shutting Down \(quit\)/.test(line)) this.cleanQuit = true;
 
+    const companion = line.match(COMPANION);
+    if (companion) {
+      try {
+        this.emit('companion', JSON.parse(companion[1]));
+      } catch {
+        // cut off line
+      }
+      return;
+    }
     const joined = line.match(JOINED);
     if (joined) {
       const player = { steamId: joined[2], name: joined[3], ip: joined[1] };
@@ -236,7 +248,7 @@ class RustProcess extends EventEmitter {
     this.openLog();
     this.progressTimer = setInterval(() => this.emitProgress(), 2000);
 
-    const env = { ...process.env };
+    const env = { ...process.env, ...this.extraEnv };
     if (process.platform === 'linux') {
       const plugins = path.join(this.installDir, 'RustDedicated_Data', 'Plugins');
       env.LD_LIBRARY_PATH = [plugins, path.join(plugins, 'x86_64'), env.LD_LIBRARY_PATH].filter(Boolean).join(':');
@@ -325,4 +337,4 @@ class RustProcess extends EventEmitter {
   }
 }
 
-module.exports = { RustProcess, busyPort, portMessage, JOINED, LEFT, REJECTED };
+module.exports = { RustProcess, busyPort, portMessage, JOINED, LEFT, REJECTED, COMPANION };

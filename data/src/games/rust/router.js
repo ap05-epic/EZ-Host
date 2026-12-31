@@ -147,12 +147,12 @@ class Router {
     return isIPv4(ip) && ip !== '0.0.0.0' ? ip : null;
   }
 
-  /** Send a UDP port on the router to this PC. Expires by itself unless renewed. */
-  async open(port, description = 'EZ Host') {
+  /** Send a port on the router to this PC. Expires by itself unless renewed. */
+  async open(port, description = 'EZ Host', protocol = 'UDP') {
     const args = (lease) => ({
       NewRemoteHost: '',
       NewExternalPort: port,
-      NewProtocol: 'UDP',
+      NewProtocol: protocol,
       NewInternalPort: port,
       NewInternalClient: this.localAddress,
       NewEnabled: 1,
@@ -168,8 +168,8 @@ class Router {
     }
   }
 
-  async close(port) {
-    await this.call('DeletePortMapping', { NewRemoteHost: '', NewExternalPort: port, NewProtocol: 'UDP' });
+  async close(port, protocol = 'UDP') {
+    await this.call('DeletePortMapping', { NewRemoteHost: '', NewExternalPort: port, NewProtocol: protocol });
   }
 }
 

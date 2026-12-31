@@ -6,7 +6,12 @@
 //   <data>/games/steamcmd/       SteamCMD (shared with Project Zomboid)
 //   <data>/games/rust-server/    the dedicated server (shared by all Rust servers)
 //   <server>/world/              this server's own data: cfg/server.cfg, the map, saves, players
-//   <server>/.selfhost/          the app's own files: rust.log and the list of known players
+//   <server>/carbon/             plugins of this server with their settings and data
+//   <server>/.selfhost/          the app's own files: rust.log, known players, the map picture
+//
+// A server runs with plugins (the default) or without. With plugins, the app also
+// loads its own small one (plugin/EZHost.cs), which can see and do what the plain
+// game cannot: positions, inventories, gather rates and a real friends-only door.
 const fs = require('fs');
 const fsp = require('fs/promises');
 const path = require('path');
@@ -15,8 +20,14 @@ const { ensureSteamCmd, appUpdate } = require('../zomboid/steamcmd');
 const { RustProcess } = require('./process');
 const { RustConnection } = require('./connection');
 const { firewallStatus, allowThroughFirewall } = require('./firewall');
-const { localAccounts, findAccount } = require('./steam');
+const { localAccounts, findAccount, Avatars } = require('./steam');
 const { isPrivate, lanAddresses } = require('./router');
+const { RustPlugins } = require('./plugins');
+const { RustMap, parseEntities } = require('./map');
+const { RustOptions, PRESETS, SCENES, companionSettings, checkMapLink, readRustMapsLink } = require('./options');
+const { InviteServer, newToken, joinLink, INVITE_MINUTES } = require('./invite');
+const { VEHICLES } = require('./vehicles');
+const carbon = require('./carbon');
 const cfg = require('./config');
 
 const APP_ID = 258550;
@@ -26,10 +37,26 @@ const MAP = { min: 1000, max: 6000, default: 3000 };
 const MAX_SEED = 2147483647;
 const GAME_MODES = ['vanilla', 'softcore', 'hardcore'];
 // Files the game itself starts over when its monthly update resets the map.
-const WORLD_FILES = /^(proceduralmap\.|sv\.files\.|sv\.ugc_moderation\.|player\.states\.|relationship\.|clans\.)/;
+const WORLD_FILES = /^(proceduralmap\.|sv\.files\.|sv\.ugc_moderation\.|player\.states\.|relationship\.|clans\.)|\.(map|navmesh|sav|sav\.\d+)$|_(occlusion|oceanpatrol)_\d+\.dat$/;
 const BLUEPRINT_FILES = /^player\.blueprints\./;
 // What Rust uses when a setting is not in server.cfg, for changing it back while the server runs.
-const DEFAULTS = { 'decay.scale': '1', 'decay.upkeep': 'true', 'server.description': '' };
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+// Events that can be sent right now: how to start one, and what shows that it came.
+const SEND = {
+  airdrop: { spawn: 'cargo_plane', look: 'cargo_plane' },
+  heli: { spawn: 'patrolhelicopter', look: 'patrolhelicopter' },
+  cargo: { run: 'spawn.cargoshipevent', look: 'cargoship' },
+  chinook: { event: 'event_cargoheli', schedule: 'chinook', look: 'ch47scientists' },
+  bradley: { event: 'event_roadbradley', schedule: 'bradley_road', look: 'bradleyapc', full: 'Bradley is already on the roads.', none: 'Bradley needs a long road, and this map has none. Bigger maps do.' },
+  boats: { event: 'event_roamingboats', schedule: 'roaming_boats', look: 'rhib', full: 'Patrol boats are already out there. New ones can come once those are gone.' },
+  vendor: { event: 'event_travellingvendor', schedule: 'travelling_vendor', look: 'travellingvendor', full: 'The vendor is already on the road.', none: 'The vendor drives around the ring road, and this map has none. Bigger maps do.' },
+};
+
+const DEFAULTS = { 'decay.scale': '1', 'decay.upkeep': 'true', 'server.description': '', 'server.headerimage': '', 'server.url': '' };
+
+// What only the app's own plugin can do to a player.
+const COMPANION_ACTIONS = ['heal', 'vitals', 'teleport', 'teleport-to', 'item-amount', 'item-repair', 'item-remove', 'clear', 'learn'];
 
 const exeName = () => (process.platform === 'win32' ? 'RustDedicated.exe' : 'RustDedicated');
 const whole = (value, min, max, fallback) => {
@@ -71,6 +98,13 @@ class RustGame {
     this.connections = new Map();
     this.timers = new Map();
     this.refused = new Map(); // id -> Map(steamId -> { steamId, name, at })
+    this.links = new Map(); // id -> { ok, problem } while a server with plugins runs
+    this.pages = new Map(); // id -> InviteServer
+    this.guests = new Map(); // id -> Map(ip -> until), who pressed Join on the invite page
+    this.plugins = new RustPlugins(this);
+    this.map = new RustMap(this);
+    this.rules = new RustOptions(this);
+    this.avatars = new Avatars(path.join(manager.paths.root, 'games', 'steam-avatars'));
   }
 
   exe() {
@@ -157,9 +191,10 @@ class RustGame {
   }
 
   /** Create a Rust server and install it in the background. */
-  async create({ name, worldSize, seed, settings = {}, friendsOnly = true, openPort = true, hostSteamId = null } = {}) {
+  async create({ name, worldSize, seed, mapLink = '', settings = {}, friendsOnly = true, openPort = true, hostSteamId = null, plugins = true, preset = null } = {}) {
     if (!String(name || '').trim()) throw new Error('Give the server a name');
-    const size = whole(worldSize, MAP.min, MAP.max, MAP.default);
+    const map = await this.chooseMap({ worldSize, seed, mapLink });
+    const size = map.worldSize;
     const host = hostSteamId ? this.hostAccounts().find((a) => a.steamId === hostSteamId) || (cfg.STEAM_ID.test(hostSteamId) ? { steamId: hostSteamId, name: '' } : null) : null;
     const id = await this.m.createConfig(name, memoryForMap(size), { type: 'rust' });
     await this.m.updateConfig(id, {
@@ -168,17 +203,19 @@ class RustGame {
       packName: 'Rust',
       eulaAccepted: true, // Rust has no separate server licence prompt
       rust: {
-        worldSize: size,
-        seed: whole(seed, 0, MAX_SEED, randomSeed()),
+        ...map,
         maxPlayers: whole(settings.maxPlayers, 1, 200, 10),
         friendsOnly: friendsOnly !== false,
         openPort: openPort !== false,
         listed: false,
         host,
         friends: host ? [host] : [],
+        plugins: plugins !== false,
+        invite: { enabled: true, token: newToken() },
       },
     });
     this.writeSettings(id, { hostname: name, ...settings });
+    if (PRESETS.some((p) => p.id === preset)) await this.rules.applyPreset(id, preset);
     if (host) cfg.setUser(this.cfgDir(id), { ...host, group: 'owner' });
     return this.beginSetup(id);
   }
@@ -223,8 +260,40 @@ class RustGame {
 
   /** Saves of the current map: [{ file, version }], newest version first. */
   saves(id) {
-    const { worldSize, seed } = this.options(id);
+    const { worldSize, seed, customMap } = this.options(id);
+    if (customMap) return this.customSaves(id, customMap);
     return this.allSaves(id).filter((s) => s.worldSize === Number(worldSize) && s.seed === Number(seed));
+  }
+
+  /** A custom map's save carries the name of the map file. */
+  customSaves(id, { name }) {
+    let names = [];
+    try {
+      names = fs.readdirSync(this.worldDir(id));
+    } catch {
+      // no world yet
+    }
+    return names
+      .filter((file) => file.startsWith(`${name}.`) && /^\.\d+\.sav$/.test(file.slice(name.length)))
+      .map((file) => ({ file, version: Number(file.slice(name.length).match(/\d+/)[0]) }))
+      .sort((a, b) => b.version - a.version);
+  }
+
+  /** Changes when the server gets another map. */
+  mapKey(id) {
+    const { worldSize, seed, customMap } = this.options(id);
+    return customMap ? `link:${customMap.url}` : `${worldSize}.${seed}`;
+  }
+
+  /** What the host asked for (a size and seed, a RustMaps link, or a link to a map file) as options. */
+  async chooseMap({ worldSize, seed, mapLink } = {}, before = {}) {
+    const link = String(mapLink || '').trim();
+    const shared = readRustMapsLink(link);
+    if (shared) return { worldSize: whole(shared.worldSize, MAP.min, MAP.max, MAP.default), seed: whole(shared.seed, 0, MAX_SEED, 0), customMap: null };
+    const plain = { worldSize: whole(worldSize, MAP.min, MAP.max, before.worldSize || MAP.default), seed: whole(seed, 0, MAX_SEED, randomSeed()) };
+    if (!link) return { ...plain, customMap: null };
+    const { url, name } = await checkMapLink(link);
+    return { ...plain, customMap: { url, name } };
   }
 
   /** Every saved map in the world folder, newest save format first. */
@@ -244,7 +313,7 @@ class RustGame {
 
   buildArgs(id, rconPassword) {
     const config = this.m.readConfig(id);
-    const { worldSize, seed, maxPlayers } = config.rust;
+    const { worldSize, seed, maxPlayers, customMap } = config.rust;
     const port = Number(config.port);
     // Paths are relative to the game folder, so a Windows user name with spaces
     // or accents never ends up in Rust's start options.
@@ -259,12 +328,14 @@ class RustGame {
       '+server.queryport', String(port + 1),
       '+server.worldsize', String(worldSize),
       '+server.seed', String(seed),
+      ...(customMap ? ['+server.levelurl', customMap.url] : []),
       '+server.maxplayers', String(maxPlayers),
       // Commands are only taken from this PC, with a password made for this run.
       '+rcon.web', '1',
       '+rcon.ip', '127.0.0.1',
       '+rcon.port', String(port + 2),
       '+rcon.password', rconPassword,
+      ...(this.pluginsOn(id) ? carbon.startArgs(this.installDir, this.m.serverDir(id)) : []),
     ];
   }
 
@@ -289,6 +360,15 @@ class RustGame {
     const config = this.m.readConfig(id);
     // The phone app link (Rust+) needs another open port, so it stays off unless the host set it up.
     if (cfg.readServerCfg(this.serverCfg(id))['app.port'] === undefined) cfg.writeServerCfg(this.serverCfg(id), { 'app.port': '-1' });
+    if (this.pluginsOn(id)) {
+      try {
+        await carbon.ensureCarbon(this.installDir, { log, progress });
+      } catch (err) {
+        throw new Error(`The plugin loader could not be downloaded (${err.message}). Try again, or turn plugins off for this server on the Plugins tab.`);
+      }
+      carbon.setUp(this.installDir);
+      carbon.prepare(this.m.serverDir(id), companionSettings(this.options(id)));
+    }
     const newWorld = !this.saves(id).length;
     if (newWorld) await this.dropHalfBuiltMap(id);
     const rconPassword = crypto.randomBytes(16).toString('hex');
@@ -299,6 +379,7 @@ class RustGame {
       logFile: this.logFile(id),
       port: Number(config.port),
       rcon: { port: Number(config.port) + 2, password: rconPassword },
+      env: carbon.isInstalled(this.installDir) ? carbon.startEnv(this.installDir, this.pluginsOn(id)) : {},
       lastStartMs: config.lastStartMs || 0,
       newWorld,
     });
@@ -306,7 +387,8 @@ class RustGame {
 
   /** A start that was cut off can leave an unfinished map file. With no save yet, build it again. */
   async dropHalfBuiltMap(id) {
-    const { worldSize, seed } = this.options(id);
+    const { worldSize, seed, customMap } = this.options(id);
+    if (customMap) return;
     const prefix = `proceduralmap.${worldSize}.${seed}.`;
     for (const name of await fsp.readdir(this.worldDir(id)).catch(() => [])) {
       if (name.startsWith(prefix)) await fsp.rm(path.join(this.worldDir(id), name), { force: true });
@@ -320,9 +402,14 @@ class RustGame {
       const why = explainRejection(reason);
       if (why) log(`${name} could not join: ${why}`);
     });
+    proc.on('companion', (event) => this.onCompanion(id, event).catch((err) => log(`Friends list: ${err.message}`)));
     proc.on('status', (status) => {
       if (status !== 'running') return;
       this.noteVersion(id, log).catch(() => {});
+      this.afterStart(id, proc, log).catch((err) => {
+        // Stopping the server halfway through is no problem to report.
+        if (this.m.processes.get(id) === proc && this.m.isRunning(id)) log(`Not everything could be set up: ${err.message}`);
+      });
       clearInterval(this.timers.get(id));
       const timer = setInterval(() => this.syncOnline(id).catch(() => {}), 20000);
       if (timer.unref) timer.unref();
@@ -334,9 +421,216 @@ class RustGame {
       const connection = this.connections.get(id);
       this.connections.delete(id);
       if (connection) connection.stop().catch(() => {});
+      this.links.delete(id);
+      this.guests.delete(id);
+      this.map.forget(id);
+      this.closePage(id);
       this.m.emit('rust', id);
     });
-    this.connect(id, log);
+    this.openPage(id, log).finally(() => {
+      if (this.m.processes.get(id) === proc && proc.child) this.connect(id, log);
+    });
+  }
+
+  /** Once the world is up: reach the app's plugin, then set what only a running server can be told. */
+  async afterStart(id, proc, log) {
+    if (this.pluginsOn(id)) await this.link(id, proc, log);
+    await this.rules.applyEvents(id);
+    if (this.linked(id)) await this.plugins.finishPending(id);
+    await this.rules.refresh(id).catch(() => {});
+    // Drawn once per map, so the Map tab and the invite page have it ready.
+    if (!this.map.saved(id)) await this.map.draw(id).catch((err) => log(`Map picture: ${err.message}`));
+  }
+
+  // ---------- plugins ----------
+
+  pluginsOn(id) {
+    return this.options(id).plugins === true;
+  }
+
+  /** True while the app's own plugin answers. */
+  linked(id) {
+    return Boolean((this.links.get(id) || {}).ok) && this.m.isRunning(id);
+  }
+
+  async link(id, proc, log) {
+    const set = (value) => {
+      this.links.set(id, value);
+      this.m.emit('rust', id);
+    };
+    const version = await this.m.rcon(id, 'c.version').catch(() => '');
+    if (!/Carbon/i.test(version)) {
+      const problem = 'Plugins did not load this time. This happens for a few hours after a Rust update, until the plugin loader is updated too. The server runs without them; restart it later to try again.';
+      log(problem);
+      return set({ ok: false, problem });
+    }
+    let last = 'no answer';
+    // Plugins are still being prepared when the world is ready.
+    for (let i = 0; i < 40 && proc.child && this.m.isRunning(id); i += 1) {
+      try {
+        const state = await this.ask(id, 'state');
+        if (state.ready) return set({ ok: true, version: state.version, loader: (version.match(/[\d.]+/) || [])[0] || null });
+      } catch (err) {
+        last = err.message;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 3000));
+    }
+    const problem = `The app's own plugin did not start (${last}). Plugins work, but the live map, inventories and gather rates do not.`;
+    log(problem);
+    return set({ ok: false, problem });
+  }
+
+  /** Ask the app's plugin something. Both sides speak JSON; the question goes as base64 so nothing in it needs quoting. */
+  async ask(id, command, args = null) {
+    const text = await this.m.rcon(id, `ezhost.${command}${args ? ` ${Buffer.from(JSON.stringify(args)).toString('base64')}` : ''}`);
+    let reply;
+    try {
+      reply = JSON.parse(text);
+    } catch {
+      throw new Error('The app\'s plugin did not answer');
+    }
+    if (!reply.ok) throw new Error(reply.error || 'That did not work');
+    return reply.data;
+  }
+
+  needsLink(id) {
+    if (this.linked(id)) return;
+    if (!this.m.isRunning(id)) throw new Error('Start the server first');
+    throw new Error(this.pluginsOn(id) ? 'Plugins are still loading. Try again in a moment.' : 'This needs plugins. Turn them on on the Plugins tab and restart the server.');
+  }
+
+  /** Friends list and rates for the app's plugin, taken over at once when the server runs. */
+  async pushCompanion(id) {
+    if (!this.pluginsOn(id)) return;
+    carbon.writeCompanionSettings(this.m.serverDir(id), companionSettings(this.options(id)));
+    if (this.linked(id)) await this.ask(id, 'reload');
+  }
+
+  async setPlugins(id, enabled) {
+    await this.setOptions(id, { plugins: Boolean(enabled) });
+    if (enabled) carbon.prepare(this.m.serverDir(id), companionSettings(this.options(id)));
+    await this.m.audit(id, enabled ? 'Turned plugins on' : 'Turned plugins off');
+    this.m.emit('rust', id);
+    return this.pluginStatus(id);
+  }
+
+  pluginStatus(id) {
+    const link = this.links.get(id) || null;
+    const enabled = this.pluginsOn(id);
+    const running = this.m.isRunning(id);
+    return { enabled, running, linked: this.linked(id), loading: running && enabled && !link, problem: link && !link.ok ? link.problem : null, loader: link ? link.loader || null : null, needsRestart: running && enabled !== Boolean(link || this.m.processes.get(id).args.includes('-carbon.scriptdir')) };
+  }
+
+  /** The app's plugin turned someone away at the door, or let in someone who used the invite page. */
+  async onCompanion(id, { what, id: steamId, name }) {
+    if (!cfg.STEAM_ID.test(String(steamId))) return;
+    if (what === 'refused') this.noteRefused(id, { steamId, name });
+    if (what === 'invited') await this.addFriend(id, { steamId, name }, 'opened your invite link and is now on your friends list.');
+  }
+
+  async addFriend(id, { steamId, name }, why) {
+    const { friends = [] } = this.options(id);
+    if (!friends.some((f) => f.steamId === steamId)) {
+      await this.setOptions(id, { friends: [...friends, { steamId, name }] });
+      await this.pushCompanion(id);
+    }
+    const refused = this.refused.get(id);
+    if (refused) refused.delete(steamId);
+    this.m.emit('console', id, { text: `${name} ${why}`, stream: 'system' });
+    this.m.emit('whitelist', id, this.whitelistStatus(id));
+  }
+
+  // ---------- the invite page ----------
+
+  async openPage(id, log = () => {}) {
+    this.closePage(id);
+    let { invite } = this.options(id);
+    if (!invite || !invite.token) {
+      invite = { enabled: invite ? invite.enabled !== false : true, token: newToken() };
+      await this.setOptions(id, { invite });
+    }
+    if (!invite.enabled) return null;
+    const page = new InviteServer({ port: Number(this.m.readConfig(id).port), token: invite.token, describe: () => this.describePage(id), onJoin: (ip) => this.onInvitePressed(id, ip) });
+    try {
+      await page.start();
+    } catch (err) {
+      log(`The invite page could not open (${err.code === 'EADDRINUSE' ? 'another program uses that port' : err.message}). Friends can still join with the address.`);
+      return null;
+    }
+    this.pages.set(id, page);
+    return page;
+  }
+
+  closePage(id) {
+    const page = this.pages.get(id);
+    this.pages.delete(id);
+    if (page) page.stop();
+  }
+
+  describePage(id) {
+    const { hostname, description, maxPlayers } = this.settings(id);
+    return {
+      name: hostname,
+      description,
+      maxPlayers,
+      status: this.m.isRunning(id) ? 'running' : 'starting',
+      players: this.m.players(id),
+      picture: this.map.saved(id) ? this.map.files(id).picture : null,
+    };
+  }
+
+  /** Someone with the link is about to connect from this address: let one new person in from there. */
+  async onInvitePressed(id, ip) {
+    const connection = this.connections.get(id);
+    if (connection) connection.confirmWeb(ip);
+    if (this.options(id).friendsOnly === false) return;
+    if (this.linked(id)) {
+      await this.ask(id, 'invite', { ip, minutes: INVITE_MINUTES });
+      return;
+    }
+    if (!this.guests.has(id)) this.guests.set(id, new Map());
+    this.guests.get(id).set(ip, Date.now() + INVITE_MINUTES * 60000);
+  }
+
+  /** Without plugins the app checks people after they join. True once per press of the Join button. */
+  usedInvite(id, ip) {
+    const guests = this.guests.get(id);
+    const until = guests && guests.get(ip);
+    if (!until) return false;
+    guests.delete(ip);
+    return until > Date.now();
+  }
+
+  inviteInfo(id) {
+    const { invite } = this.options(id);
+    const port = Number(this.m.readConfig(id).port);
+    const connection = (this.connections.get(id) || {}).state || {};
+    const link = (host) => (host && invite && invite.token ? `http://${host}:${port}/${invite.token}` : null);
+    const enabled = !invite || invite.enabled !== false;
+    return {
+      enabled,
+      live: this.pages.has(id),
+      // Whether the page's port was opened by the router, or somebody has used it from outside.
+      reachable: Boolean(connection.web),
+      url: enabled ? link(connection.publicIp) : null,
+      home: enabled ? link((lanAddresses()[0] || {}).address) : null,
+      here: enabled ? link('localhost') : null,
+      steam: connection.address ? joinLink(connection.address) : null,
+    };
+  }
+
+  /** Turn the page on or off, or make a new link so the old one stops working. */
+  async setInvite(id, { enabled, renew = false } = {}) {
+    const before = this.options(id).invite || {};
+    const invite = { enabled: enabled === undefined ? before.enabled !== false : Boolean(enabled), token: renew || !before.token ? newToken() : before.token };
+    await this.setOptions(id, { invite });
+    const proc = this.m.processes.get(id);
+    if (proc && proc.child) {
+      if (invite.enabled) await this.openPage(id);
+      else this.closePage(id);
+    }
+    this.m.emit('rust', id);
+    return this.inviteInfo(id);
   }
 
   /** Rust's monthly update starts a new map. Say so, or it looks like the world was lost. */
@@ -358,6 +652,7 @@ class RustGame {
       port,
       // The second port only matters for the public server list.
       extraPorts: config.rust.listed ? [port + 1] : [],
+      webPort: this.pages.has(id) ? port : null,
       auto: config.rust.openPort !== false,
       confirmedIp: config.rust.confirmedIp || null,
       log,
@@ -381,6 +676,8 @@ class RustGame {
       listed: Boolean(config.rust.listed),
       running: this.running(id),
       connection: connection ? connection.state : null,
+      invite: this.inviteInfo(id),
+      linked: this.linked(id),
       firewall: await firewallStatus(this.exe()),
     };
   }
@@ -437,7 +734,10 @@ class RustGame {
       if (connection && connection.confirm(player.ip)) await this.setOptions(id, { confirmedIp: connection.confirmedIp });
     }
     if (player.ip && this.isThisPc(player.ip)) await this.welcomeHost(id, player);
-    if (!this.isAllowed(id, player.steamId)) return this.turnAway(id, player);
+    if (!this.isAllowed(id, player.steamId)) {
+      if (!this.usedInvite(id, player.ip)) return this.turnAway(id, player);
+      await this.addFriend(id, player, 'opened your invite link and is now on your friends list.');
+    }
     this.remember(id, [player]);
     const refused = this.refused.get(id);
     if (refused && refused.delete(player.steamId)) this.m.emit('whitelist', id, this.whitelistStatus(id));
@@ -449,6 +749,7 @@ class RustGame {
     if (options.host) return;
     const host = { steamId, name };
     await this.setOptions(id, { host, friends: [...(options.friends || []).filter((f) => f.steamId !== steamId), host] });
+    await this.pushCompanion(id);
     if (!cfg.readUsers(this.cfgDir(id)).some((u) => u.group === 'owner')) {
       await this.m.rcon(id, `ownerid ${steamId} ${cfg.quote(name, 60)} "EZ Host"`);
       this.m.emit('console', id, { text: `${name} is playing on this PC, so they are now this server's admin. Reconnect once for it to work.`, stream: 'system' });
@@ -456,11 +757,15 @@ class RustGame {
     this.m.emit('whitelist', id, this.whitelistStatus(id));
   }
 
-  async turnAway(id, { steamId, name }) {
+  noteRefused(id, { steamId, name }) {
     if (!this.refused.has(id)) this.refused.set(id, new Map());
     this.refused.get(id).set(steamId, { steamId, name, at: Date.now() });
     this.m.emit('console', id, { text: `${name} tried to join and is not on your friends list. Open Players to let them in.`, stream: 'system' });
     this.m.emit('whitelist', id, { ...this.whitelistStatus(id), justRefused: name });
+  }
+
+  async turnAway(id, { steamId, name }) {
+    this.noteRefused(id, { steamId, name });
     await this.m.rcon(id, `kick ${steamId} "This server is for friends only. Ask the host to add you."`);
   }
 
@@ -515,6 +820,7 @@ class RustGame {
         banned: users.some((u) => u.steamId === steamId && u.group === 'banned'),
         whitelisted: Boolean(friend),
         isHost: Boolean(host && host.steamId === steamId),
+        avatar: this.avatars.get(steamId),
         lastPlayed: (known[steamId] || {}).lastSeen || null,
         hasData: false,
         ping: live ? live.ping : null,
@@ -522,6 +828,28 @@ class RustGame {
         connectedSeconds: live ? live.connectedSeconds : null,
       };
     }).sort((a, b) => b.online - a.online || (b.lastPlayed || 0) - (a.lastPlayed || 0) || a.name.localeCompare(b.name));
+  }
+
+  /** Everything about one player. Inventory, food and position need the app's plugin. */
+  async player(id, player) {
+    const steamId = String(player).replace(/^rust:/, '');
+    const found = this.listPlayers(id).find((p) => p.steamId === steamId);
+    if (!found) throw new Error('Player not found');
+    const out = { ...found, linked: this.linked(id), pluginsOn: this.pluginsOn(id), live: null, note: null };
+    if (!out.linked) return out;
+    try {
+      const { player: where, ...rest } = await this.ask(id, 'player', { id: steamId });
+      out.live = { ...where, ...rest };
+    } catch (err) {
+      out.note = err.message;
+    }
+    return out;
+  }
+
+  /** Add names and pictures the app knows to players from the live map. */
+  async dress(id, players) {
+    const { host } = this.options(id);
+    return players.map((p) => ({ ...p, isHost: Boolean(host && host.steamId === p.id), avatar: this.avatars.get(p.id) }));
   }
 
   async playerAction(id, player, action, args = {}) {
@@ -553,6 +881,16 @@ class RustGame {
       default:
     }
     if (!live) throw new Error('Start the server first');
+    if (COMPANION_ACTIONS.includes(action)) {
+      this.needsLink(id);
+      return this.ask(id, 'do', { ...args, action, id: steamId, ...(action === 'teleport-to' ? { target: target() } : {}) });
+    }
+    // These also work on someone who is asleep in the world.
+    if (this.linked(id) && ['give', 'tp-to', 'tp-from'].includes(action)) {
+      if (action === 'give') return this.ask(id, 'do', { action: 'give', id: steamId, item: String(args.item || ''), count: whole(args.count, 1, 100000, 1) });
+      const [who, where] = action === 'tp-to' ? [steamId, target()] : [target(), steamId];
+      return this.ask(id, 'do', { action: 'teleport-to', id: who, target: where });
+    }
     if (!found || !found.online) throw new Error(`${name} needs to be online for that`);
     switch (action) {
       case 'kick': return this.m.rcon(id, `kick ${steamId} "Kicked by the host"`);
@@ -569,6 +907,34 @@ class RustGame {
       }
       default:
         throw new Error('That action is not available in Rust');
+    }
+  }
+
+  presets() {
+    return PRESETS.map(({ id, name, tag, about }) => ({ id, name, tag: tag || null, about }));
+  }
+
+  /** Vehicles that can be placed: [{ id, name, group }]. */
+  vehicles() {
+    return VEHICLES.map(({ id, name, group }) => ({ id, name, group }));
+  }
+
+  /** Something done from the live map, at a spot or to a thing on it. */
+  async mapAction(id, action, args = {}) {
+    this.needsLink(id);
+    const spot = { x: Number(args.x), z: Number(args.z) };
+    const steamId = String(args.player || '').replace(/^rust:/, '');
+    this.map.forget(id);
+    switch (action) {
+      case 'teleport': return this.ask(id, 'do', { action: 'teleport', id: steamId, ...spot });
+      case 'airdrop': return this.ask(id, 'do', { action: 'airdrop', ...spot });
+      case 'spawn': {
+        const vehicle = VEHICLES.find((v) => v.id === args.vehicle);
+        if (!vehicle) throw new Error('Pick a vehicle from the list');
+        return this.ask(id, 'do', { action: 'spawn', prefab: vehicle.prefab, fuel: 100, ...(steamId ? { id: steamId } : spot) });
+      }
+      case 'remove': return this.ask(id, 'do', { action: 'remove', entity: String(args.entity) });
+      default: throw new Error('Unknown action');
     }
   }
 
@@ -599,13 +965,14 @@ class RustGame {
     return {
       game: 'rust',
       enabled: friendsOnly !== false,
-      players: friends.map((f) => ({ uuid: `rust:${f.steamId}`, steamId: f.steamId, name: (known[f.steamId] || {}).name || f.name || f.steamId, isHost: Boolean(host && host.steamId === f.steamId) })),
-      refused: [...(this.refused.get(id) || new Map()).values()].filter((r) => !listed.has(r.steamId)).map(({ steamId, name }) => ({ steamId, name })),
+      players: friends.map((f) => ({ uuid: `rust:${f.steamId}`, steamId: f.steamId, name: (known[f.steamId] || {}).name || f.name || f.steamId, isHost: Boolean(host && host.steamId === f.steamId), avatar: this.avatars.get(f.steamId) })),
+      refused: [...(this.refused.get(id) || new Map()).values()].filter((r) => !listed.has(r.steamId)).map(({ steamId, name }) => ({ steamId, name, avatar: this.avatars.get(steamId) })),
     };
   }
 
   async setWhitelistEnabled(id, enabled) {
     await this.setOptions(id, { friendsOnly: Boolean(enabled) });
+    await this.pushCompanion(id);
     if (enabled && this.m.isRunning(id)) await this.syncOnline(id);
   }
 
@@ -617,6 +984,7 @@ class RustGame {
     const { friends = [] } = this.options(id);
     await this.setOptions(id, { friends: [...friends.filter((f) => f.steamId !== steamId), { steamId, name }] });
     waiting.delete(steamId);
+    await this.pushCompanion(id);
     return { steamId, name };
   }
 
@@ -624,6 +992,7 @@ class RustGame {
     const steamId = String(input).replace(/^rust:/, '');
     const { friends = [] } = this.options(id);
     await this.setOptions(id, { friends: friends.filter((f) => f.steamId !== steamId) });
+    await this.pushCompanion(id);
     if (this.m.isRunning(id)) await this.syncOnline(id);
   }
 
@@ -645,8 +1014,44 @@ class RustGame {
       case 'save': return this.m.rcon(id, 'server.save');
       case 'day': return this.m.rcon(id, 'env.time 9');
       case 'night': return this.m.rcon(id, 'env.time 21');
-      default: throw new Error('Unknown action');
+      case 'freeze-time': return this.m.rcon(id, `env.progresstime ${args.on ? 'false' : 'true'}`);
+      case 'weather': {
+        if (!SCENES.some(([scene]) => scene === args.scene)) return this.m.rcon(id, 'weather.reset');
+        return this.m.rcon(id, `weather.load ${args.scene}`);
+      }
+      case 'christmas': return this.m.rcon(id, 'xmas.refill');
+      default:
+        if (!Object.hasOwn(SEND, action)) throw new Error('Unknown action');
+        return this.send(id, SEND[action]);
     }
+  }
+
+  /**
+   * Starts an event and looks whether it really came. The commands made for this
+   * (heli.call, supply.call, spawn.ch47event, bradley.quickrespawn) only work for an admin in the
+   * game and say nothing when they do not.
+   */
+  async send(id, { spawn, run, event, schedule, look, full, none }) {
+    const count = async () => parseEntities(await this.m.rcon(id, `entity.find_entity ${look}`), 'event').length;
+    const before = await count();
+    if (event) {
+      const start = () => this.m.rcon(id, `eventschedule.triggerevent ${event}`);
+      // An event that is set to "Never" is unknown until it is switched on for a moment.
+      if (/Unknown event/.test(String(await start()))) {
+        await this.m.rcon(id, `events.set_event_enabled ${schedule} true`);
+        try {
+          await start();
+        } finally {
+          await this.m.rcon(id, `events.set_event_enabled ${schedule} false`);
+        }
+      }
+    } else await this.m.rcon(id, run || `entity.spawn ${spawn} 0,0,0 0,0,1`);
+    this.map.forget(id);
+    for (let i = 0; i < 6; i++) {
+      if (await count() > before) return true;
+      await sleep(500);
+    }
+    throw new Error((before ? full : none) || 'Rust did not send it this time. Try again in a minute.');
   }
 
   async framerate(id) {
@@ -675,8 +1080,12 @@ class RustGame {
       port: Number(config.port),
       openPort: config.rust.openPort !== false,
       listed: Boolean(config.rust.listed),
+      headerImage: file['server.headerimage'] || '',
+      url: file['server.url'] || '',
       worldSize: config.rust.worldSize,
       seed: config.rust.seed,
+      customMap: config.rust.customMap || null,
+      plugins: this.pluginsOn(id),
       hasWorld: this.saves(id).length > 0,
     };
   }
@@ -686,6 +1095,12 @@ class RustGame {
     const patch = {};
     if (typeof values.hostname === 'string' && cfg.plain(values.hostname)) patch['server.hostname'] = cfg.plain(values.hostname, 64);
     if (typeof values.description === 'string') patch['server.description'] = values.description.trim() ? values.description.trim().split(/\r?\n/).map((l) => cfg.plain(l, 1000)).join('\\n').slice(0, 1000).replace(/\\$/, '') : null;
+    for (const [field, name, label] of [['headerImage', 'server.headerimage', 'banner picture'], ['url', 'server.url', 'website']]) {
+      if (typeof values[field] !== 'string') continue;
+      const link = cfg.plain(values[field], 400);
+      if (link && !/^https?:\/\/[^\s]+$/i.test(link)) throw new Error(`The link for the ${label} has to start with https://`);
+      patch[name] = link || null;
+    }
     if (typeof values.pve === 'boolean') patch['server.pve'] = String(values.pve);
     if (typeof values.decay === 'boolean') {
       // Without decay, upkeep would still use up materials, so both go together.
@@ -726,7 +1141,6 @@ class RustGame {
     return { ...after, needsRestart: ['port', 'gameMode', 'openPort', 'listed'].some((key) => after[key] !== before[key]) };
   }
 
-  /** Start over on a new map ("wipe"). Makes a backup first, so it can be undone. */
   /**
    * A backup holds the world, but the map size and seed live in the app's own
    * settings. Rust starts a new map when they differ, so take them from the save.
@@ -734,26 +1148,37 @@ class RustGame {
   async afterRestore(id) {
     const [save] = this.allSaves(id);
     if (!save || this.saves(id).length) return;
-    await this.setOptions(id, { worldSize: save.worldSize, seed: save.seed, saveVersion: save.version });
+    await this.setOptions(id, { worldSize: save.worldSize, seed: save.seed, customMap: null, saveVersion: save.version });
     await this.m.updateConfig(id, { memoryMb: memoryForMap(save.worldSize), lastStartMs: 0 });
   }
 
-  async newWorld(id, { worldSize, seed, resetBlueprints = false } = {}) {
+  /** Start over on a new map ("wipe"). Makes a backup first, so it can be undone. */
+  async newWorld(id, { worldSize, seed, mapLink, resetBlueprints = false } = {}) {
     if (this.running(id)) throw new Error('Stop the server before starting a new map');
-    const config = this.m.readConfig(id);
-    const size = whole(worldSize, MAP.min, MAP.max, config.rust.worldSize);
+    const map = await this.chooseMap({ worldSize, seed, mapLink }, this.options(id));
+    const size = map.worldSize;
     if (this.saves(id).length) await this.m.createBackup(id, 'Before starting a new map');
     for (const name of await fsp.readdir(this.worldDir(id)).catch(() => [])) {
       if (WORLD_FILES.test(name) || (resetBlueprints && BLUEPRINT_FILES.test(name))) await fsp.rm(path.join(this.worldDir(id), name), { force: true });
     }
-    await this.setOptions(id, { worldSize: size, seed: whole(seed, 0, MAX_SEED, randomSeed()), saveVersion: null });
+    await this.setOptions(id, { ...map, saveVersion: null });
     await this.m.updateConfig(id, { memoryMb: memoryForMap(size), lastStartMs: 0 });
     await this.m.audit(id, 'Started a new Rust map', { worldSize: size, resetBlueprints: Boolean(resetBlueprints) });
     return this.settings(id);
   }
 
+  /** Scheduled "start a new map": the same size with a new seed, and the server back up if it was on. */
+  async scheduledNewWorld(id, { resetBlueprints = false } = {}) {
+    const wasRunning = this.running(id);
+    if (wasRunning) await this.m.stop(id);
+    const { worldSize, customMap } = this.options(id);
+    await this.newWorld(id, { worldSize, mapLink: customMap ? customMap.url : '', resetBlueprints });
+    if (wasRunning) await this.m.start(id);
+  }
+
   /** The app is closing: give the ports back to the router. */
   async stopAll() {
+    for (const id of [...this.pages.keys()]) this.closePage(id);
     await Promise.all([...this.connections.values()].map((c) => c.stop().catch(() => {})));
     this.connections.clear();
   }

@@ -62,6 +62,7 @@ const CHANNEL_PERMISSION = {
   'zomboid:collections': 'server', 'zomboid:previewCollection': 'server', 'zomboid:installCollection': 'settings', 'zomboid:sandbox': 'settings', 'zomboid:items': 'players', 'zomboid:presets': 'server', 'zomboid:applyPreset': 'settings', 'zomboid:vehicles': 'players', 'zomboid:perks': 'players', 'zomboid:mapInfo': 'server', 'zomboid:mapTile': 'server', 'zomboid:positions': 'players', 'zomboid:serverAction': 'tools', 'zomboid:serverOptions': 'settings', 'zomboid:saveServerOptions': 'settings', 'zomboid:saveSandbox': 'settings',
   'rust:hostAccounts': 'settings', 'servers:createRust': 'settings', 'servers:retryRustSetup': 'settings', 'rust:joinInfo': 'server', 'rust:recheck': 'server', 'rust:allowFirewall': 'settings',
   'rust:settings': 'settings', 'rust:saveSettings': 'settings', 'rust:newWorld': 'settings', 'rust:items': 'players', 'rust:serverAction': 'tools',
+  'rust:plugins': 'server', 'rust:setPlugins': 'settings', 'rust:pluginPicks': 'server', 'rust:pluginSearch': 'server', 'rust:pluginInstall': 'settings', 'rust:pluginEnable': 'settings', 'rust:pluginRemove': 'settings', 'rust:pluginUpdates': 'server', 'rust:pluginUpdate': 'settings', 'rust:pluginSettings': 'settings', 'rust:savePluginSettings': 'settings', 'rust:pluginRights': 'settings', 'rust:setPluginRight': 'settings', 'rust:mapInfo': 'server', 'rust:mapDraw': 'server', 'rust:mapLive': 'players', 'rust:mapAction': 'players', 'rust:vehicles': 'players', 'rust:player': 'players', 'rust:rules': 'settings', 'rust:saveRules': 'settings', 'rust:saveRates': 'settings', 'rust:saveEvents': 'settings', 'rust:applyPreset': 'settings', 'rust:presets': 'server', 'rust:setInvite': 'settings', 'rust:pluginFile': 'settings',
   'settings:app': 'server', 'settings:setApp': 'settings',
   'mods:overview': 'server', 'mods:setEnabled': 'settings',
   'perf:advice': 'server', 'perf:applySettings': 'settings', 'perf:installMods': 'settings', 'servers:setMemory': 'settings',
@@ -449,6 +450,36 @@ function registerIpc() {
   handle('rust:newWorld', (id, options) => manager.rust.newWorld(id, options || {}));
   handle('rust:items', () => manager.rust.items());
   handle('rust:serverAction', (id, action, args) => manager.rust.serverAction(id, action, args || {}));
+  handle('rust:plugins', (id) => manager.rust.plugins.list(id).then((list) => ({ ...list, status: manager.rust.pluginStatus(id) })));
+  handle('rust:setPlugins', (id, enabled) => manager.rust.setPlugins(id, enabled));
+  handle('rust:pluginPicks', (id) => manager.rust.plugins.picks(id));
+  handle('rust:pluginSearch', (id, options) => manager.rust.plugins.search(id, options || {}));
+  handle('rust:pluginInstall', (id, plugin) => manager.rust.plugins.install(id, plugin || {}));
+  handle('rust:pluginEnable', (id, name, enabled) => manager.rust.plugins.setEnabled(id, name, enabled));
+  handle('rust:pluginRemove', (id, name, options) => manager.rust.plugins.remove(id, name, options || {}));
+  handle('rust:pluginUpdates', (id) => manager.rust.plugins.updates(id));
+  handle('rust:pluginUpdate', (id, name) => manager.rust.plugins.update(id, name));
+  handle('rust:pluginSettings', (id, name) => manager.rust.plugins.settings(id, name));
+  handle('rust:savePluginSettings', (id, name, values) => manager.rust.plugins.saveSettings(id, name, values || {}));
+  handle('rust:pluginRights', (id, name) => manager.rust.plugins.rights(id, name));
+  handle('rust:setPluginRight', (id, right, who) => manager.rust.plugins.setRight(id, right, who));
+  handle('rust:mapInfo', (id, options) => manager.rust.map.info(id, options || {}));
+  handle('rust:mapDraw', (id) => manager.rust.map.draw(id));
+  handle('rust:mapLive', (id) => manager.rust.map.live(id));
+  handle('rust:mapAction', (id, action, args) => manager.rust.mapAction(id, action, args || {}));
+  handle('rust:vehicles', () => manager.rust.vehicles());
+  handle('rust:player', (id, player) => manager.rust.player(id, player));
+  handle('rust:rules', (id) => manager.rust.rules.view(id));
+  handle('rust:saveRules', (id, values) => manager.rust.rules.save(id, values || {}));
+  handle('rust:saveRates', (id, values) => manager.rust.rules.saveRates(id, values || {}));
+  handle('rust:saveEvents', (id, values) => manager.rust.rules.saveEvents(id, values || {}));
+  handle('rust:applyPreset', (id, preset) => manager.rust.rules.applyPreset(id, preset));
+  handle('rust:presets', () => manager.rust.presets());
+  handle('rust:setInvite', (id, options) => manager.rust.setInvite(id, options || {}));
+  handle('rust:pluginFile', async (id) => {
+    const result = await dialog.showOpenDialog(mainWindow, { title: 'Choose a Rust plugin', filters: [{ name: 'Rust plugin', extensions: ['cs'] }], properties: ['openFile'] });
+    return result.canceled ? null : manager.rust.plugins.installFile(id, result.filePaths[0]);
+  });
   handle('settings:app', () => manager.appSettings());
   handle('settings:setApp', async (patch) => {
     const next = await manager.setAppSettings(patch || {});

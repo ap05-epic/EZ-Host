@@ -12,6 +12,11 @@ const steam = require('../src/games/rust/steam');
 const { RustConnection, blockedBy } = require('../src/games/rust/connection');
 const { RustProcess, busyPort, JOINED, LEFT, REJECTED } = require('../src/games/rust/process');
 const { memoryForMap, explainRejection } = require('../src/games/rust');
+const options = require('../src/games/rust/options');
+const map = require('../src/games/rust/map');
+const { PICKS, readHeader, isPlugin } = require('../src/games/rust/plugins');
+const { InviteServer, joinLink, plainIp } = require('../src/games/rust/invite');
+const { VEHICLES, vehicleName } = require('../src/games/rust/vehicles');
 const { ensureSteamCmd } = require('../src/games/zomboid/steamcmd');
 
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'ezhost-rust-'));
@@ -269,4 +274,108 @@ test('whoever joins from this PC first becomes the host, and strangers are turne
   await game.onJoined('x', { steamId: B, name: 'Brother', ip: '127.0.0.1' });
   assert.strictEqual(config.rust.host.steamId, A, 'the host stays the host');
   assert.match(sent.pop(), new RegExp(`^kick ${B}`));
+});
+
+// ---------- maps ----------
+
+test('squares on the map are named like in the game', () => {
+  assert.strictEqual(map.gridName(-1499, 1499, 3000), 'A0');
+  assert.strictEqual(map.gridName(1499, -1499, 3000), 'T19');
+  assert.strictEqual(map.gridName(0, 0, 3000), 'K10');
+  assert.strictEqual(map.gridName(1600, 0, 3000), '');
+  // After Z comes AA.
+  assert.strictEqual(map.gridName(-2000 + 26.5 * (4000 / 27), 1990, 4000), 'AA0');
+});
+
+test('what the console says about the map is understood', () => {
+  const [town] = map.parseMonuments('type name prefab pos\nRadtown Launch Site assets/bundled/prefabs/autospawn/monument/xlarge/launch_site_1.prefab (412.5, 3.0, -88.1)\nCave Cave assets/x.prefab (1, 2, 3)');
+  assert.deepStrictEqual([town.name, town.x, town.z], ['Launch Site', 412.5, -88.1]);
+  assert.deepStrictEqual(map.parsePlayers(`SteamID DisplayName POS ROT\n${A} Anna (B) (10.5, 2.0, -30.2) (0.0, 0.0, 1.0)`).map((p) => [p.id, p.name, p.x, p.z]), [[A, 'Anna (B)', 10.5, -30.2]]);
+  assert.deepStrictEqual(map.parseCupboards('EntityId Position Authed\n901 (20.0, 5.1, 20.0) Anna, Ben').map((b) => [b.type, b.id, b.more.people]), [['base', '901', ['Anna', 'Ben']]]);
+});
+
+test('map links: RustMaps, Dropbox, and the ones Rust cannot use', () => {
+  assert.deepStrictEqual(options.readRustMapsLink('https://rustmaps.com/map/4000_1337?x=1'), { worldSize: 4000, seed: 1337 });
+  assert.strictEqual(options.readRustMapsLink('https://example.com/a.map'), null);
+  assert.match(options.directLink('https://www.dropbox.com/scl/fi/abc/Island.map?rlkey=1&dl=0'), /dl=1/);
+  assert.throws(() => options.directLink('https://drive.google.com/file/d/1/view'), /Google Drive/);
+  assert.throws(() => options.directLink('file:///C:/a.map'), /https/);
+  assert.throws(() => options.directLink('hello'), /full link/);
+  assert.strictEqual(options.customMapName('https://example.com/maps/My+Island.v2.map?dl=1'), 'My Island.v2');
+});
+
+// ---------- rules ----------
+
+test('rules are kept inside what Rust accepts', () => {
+  assert.strictEqual(options.clean('server.pve', true), 'true');
+  assert.strictEqual(options.clean('decay.scale', '99'), '10');
+  assert.throws(() => options.clean('decay.scale', 'fast'), /needs a number/);
+  assert.throws(() => options.clean('server.era', 'Future'), /Pick one/);
+  assert.ok(!options.clean('some.setting', 'a"\nb').includes('\n'));
+  assert.strictEqual(options.cleanRates({ gather: 5000, loot: '' }).gather, 100);
+  assert.strictEqual(options.cleanRates({ gather: 5000, loot: '' }).loot, 1);
+});
+
+test('every preset only uses settings the app knows', () => {
+  const known = new Set(options.GROUPS.flatMap((g) => g.options.map((o) => o.key)));
+  const rates = new Set([...options.RATES.map((r) => r.key), 'dayMinutes', 'nightMinutes']);
+  for (const p of options.PRESETS) {
+    for (const [key, value] of Object.entries(p.cfg)) {
+      assert.ok(known.has(key), `${p.id}: ${key}`);
+      assert.strictEqual(options.clean(key, value), String(value), `${p.id}: ${key}`);
+    }
+    for (const key of Object.keys(p.rates)) assert.ok(rates.has(key), `${p.id}: ${key}`);
+    assert.ok(options.OFTEN[p.events] !== undefined);
+  }
+  assert.strictEqual(known.size, options.GROUPS.flatMap((g) => g.options).length, 'a setting is listed twice');
+});
+
+test('how often events happen becomes console commands', () => {
+  assert.deepStrictEqual(options.eventCommands({ cargo: 'never' }), ['events.set_event_enabled cargo false']);
+  assert.deepStrictEqual(options.eventCommands({ airdrop: 'often' }), ['events.set_event_enabled airdrop true', 'events.set_event_min_delay airdrop 4.5', 'events.set_event_max_delay airdrop 9']);
+  assert.deepStrictEqual(options.eventCommands({}), []);
+});
+
+test('Rust\'s own list of settings is read, brackets and all', () => {
+  const found = options.parseFind('Variables:\n decay.scale  How fast (0 = off) things rot (1)\n server.hostname   (My (nice) server)\nCommands:\n server.stop( string text ) (x)');
+  assert.deepStrictEqual(found.map((o) => [o.key, o.value]), [['decay.scale', '1'], ['server.hostname', 'My (nice) server']]);
+});
+
+// ---------- plugins ----------
+
+test('plugin files are recognised', () => {
+  const source = 'using System;\n// Requires: CopyPaste\nnamespace Oxide.Plugins {\n[Info("Quick \\"Sort\\"", "Someone", "1.2.3")]\n[Description("Sorts boxes")]\nclass QuickSort : RustPlugin { [ChatCommand("sort")] void A() {} } }';
+  assert.ok(isPlugin(source));
+  assert.ok(!isPlugin('<!doctype html><title>Not found</title>'));
+  const header = readHeader(source);
+  assert.deepStrictEqual([header.name, header.version, header.author, header.needs, header.commands], ['QuickSort', '1.2.3', 'Someone', ['CopyPaste'], ['sort']]);
+  assert.strictEqual(new Set(PICKS.map((p) => p.name)).size, PICKS.length);
+  for (const v of VEHICLES) assert.match(v.prefab, /^assets\/[a-z0-9_./ -]+\.prefab$/, v.name);
+  assert.deepStrictEqual(['4module_car_spawned.entity', 'rhib.deepsea', 'workcart.entity', 'magnetcrane.entity', 'space_ship.entity'].map(vehicleName), ['Large car', 'RHIB', 'Work cart', 'Magnet crane', 'Space ship']);
+});
+
+// ---------- inviting friends ----------
+
+test('the invite page needs its secret, hides nothing dangerous and reports who pressed Join', async () => {
+  const pressed = [];
+  const page = new InviteServer({ port: 0, token: 'abcdefghjkmn', describe: () => ({ name: '<script>x</script> & friends', address: '203.0.113.7:28015', players: [], maxPlayers: 6 }), onJoin: (ip) => pressed.push(ip) });
+  await page.start();
+  const at = `http://127.0.0.1:${page.port}`;
+  const get = (where, init = {}) => fetch(at + where, { ...init, headers: { connection: 'close' } });
+  try {
+    const res = await get('/abcdefghjkmn');
+    const html = await res.text();
+    assert.strictEqual(res.status, 200);
+    assert.ok(!html.includes('<script>x</script>') && html.includes('&#60;script&#62;'));
+    assert.ok(res.headers.get('content-security-policy').includes("default-src 'none'"));
+    for (const wrong of ['/', '/wrong', '/abcdefghjkm', '/abcdefghjkmn/other']) assert.strictEqual((await get(wrong)).status, 404, wrong);
+    assert.strictEqual((await get('/wrong/join', { method: 'POST' })).status, 404);
+    assert.deepStrictEqual(pressed, []);
+    assert.strictEqual((await get('/abcdefghjkmn/join', { method: 'POST' })).status, 204);
+    assert.deepStrictEqual(pressed, ['127.0.0.1']);
+  } finally {
+    page.stop();
+  }
+  assert.strictEqual(plainIp('::ffff:203.0.113.9'), '203.0.113.9');
+  assert.strictEqual(joinLink('203.0.113.7:28015'), 'steam://run/252490//+connect%20203.0.113.7:28015');
 });
