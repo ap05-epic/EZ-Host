@@ -39,9 +39,9 @@ The release also has an **`EZ-Host-portable-<version>.zip`**. Unzip it anywhere 
 2. Click **+ New server** and choose what to play:
    - **Minecraft:** a CurseForge, Modrinth App or Prism profile you already play (the server matches your game), any Modrinth modpack, a `.mrpack` file, or plain Minecraft.
    - **Project Zomboid:** a brand-new world with one of the game's presets, a copy of a server you host in-game, and your Steam Workshop collections.
-   - **Rust:** a map size, an optional map seed and your rules. The first start builds the map, which takes a few minutes.
+   - **Rust:** a style of play (for example "Two friends": faster gathering, short nights, slow decay), a map size, and who is the admin. The first start builds the map, which takes a few minutes.
 3. Press **Start server**.
-4. **Minecraft and Zomboid:** click **Connect playit.gg** once (free) to get an online address. Send it to your friends and they join from anywhere. **Rust:** EZ Host asks your router to let friends in and shows the line they paste into the game (see [Rust and your router](#rust-and-your-router)).
+4. **Minecraft and Zomboid:** click **Connect playit.gg** once (free) to get an online address. Send it to your friends and they join from anywhere. **Rust:** click **Copy link** and send it. Your friends open the page, press **Join with Steam**, and they're in (see [Rust and your router](#rust-and-your-router)).
 
 ## Supported games
 
@@ -49,13 +49,13 @@ The release also has an **`EZ-Host-portable-<version>.zip`**. Unzip it anywhere 
 |---|---|
 | **Minecraft: Java Edition** | Fabric, Forge, NeoForge, Quilt, Paper and vanilla. Modrinth modpacks, `.mrpack` files and your launcher profiles, with client-only mods left out automatically. Whitelist, OP, player inventories, a live world map with chunk force-loading, world pregeneration, backups and schedules. |
 | **Project Zomboid** (Build 42) | A dedicated server installed through Steam (no login needed). World presets, every server option and world rule (including the ones your mods add), Steam Workshop mods and collections, whitelist accounts, an in-game map with players, item and vehicle spawning, skill XP and admin powers. |
-| **Rust** | The official dedicated server, installed through Steam (no login needed). Map size and seed, PvP, decay, radiation, events and game mode, a friends-only list, admins, bans, teleporting, giving items, backups and new maps. |
+| **Rust** | The official dedicated server, installed through Steam (no login needed). A live map of the island with players, bases, vehicles and events. Plugins from [uMod](https://umod.org) with one click, custom maps, presets, gather and craft rates, events, weather and time, every server option. Player inventories, blueprints, healing, teleporting, vehicles and animals on demand, a friends-only list, admins, bans, backups and scheduled new maps. |
 
 ## Features
 
 - **One app for every server.** Each game has its own section, with its own servers, settings and tools.
-- **Friends join from anywhere.** Minecraft and Zomboid servers get their own online address through [playit.gg](https://playit.gg), without port forwarding. Rust friends connect straight to your PC, and EZ Host opens the port on your router when the router allows it. The app shows friends exactly what to type.
-- **Mods without the headache.** Turn mods on and off and see conflicts and missing requirements. Bad mods are switched off automatically if a server crashes.
+- **Friends join from anywhere.** Minecraft and Zomboid servers get their own online address through [playit.gg](https://playit.gg), without port forwarding. Rust friends get an invite link: a page with one Join button, which also puts them on your friends-only list. They connect straight to your PC, and EZ Host opens the port on your router when the router allows it.
+- **Mods without the headache.** Turn mods on and off and see conflicts and missing requirements. Bad mods are switched off automatically if a server crashes. For Rust, search all uMod plugins, change their settings and choose who may use them, without restarting the server.
 - **Players at a glance.** See who's online, where they are on the map, and edit them: give items (type any part of a name), heal, teleport, ban and more.
 - **It tells you what's wrong.** Startup progress, plain-language errors, and automatic retries for things like Steam hiccups.
 - **Backups and schedules.** Restore points, scheduled restarts with in-game warnings, and an automatic restart when a Zomboid Workshop mod updates.
@@ -66,6 +66,13 @@ The release also has an **`EZ-Host-portable-<version>.zip`**. Unzip it anywhere 
   <img src="../data/docs/screenshots/zomboid-players.png" width="49%" alt="Editing a Project Zomboid player" />
 </p>
 <p align="center">
+  <img src="../data/docs/screenshots/rust-map.png" width="49%" alt="Live Rust map with players, places and events" />
+  <img src="../data/docs/screenshots/rust-players.png" width="49%" alt="A Rust player's inventory" />
+</p>
+<p align="center">
+  <img src="../data/docs/screenshots/rust-invite.png" width="70%" alt="The page friends see when they open a Rust invite link" />
+</p>
+<p align="center">
   <img src="../data/docs/screenshots/settings.png" width="60%" alt="Look settings" />
 </p>
 
@@ -74,9 +81,13 @@ The release also has an **`EZ-Host-portable-<version>.zip`**. Unzip it anywhere 
 Rust doesn't work through playit.gg. Steam checks that players connect to the same address the server has, so a relay in between gets everyone rejected. Friends therefore connect straight to your PC:
 
 - Many home routers can open the port by themselves (UPnP). EZ Host does that when the server starts and closes it again when it stops.
-- If yours can't, the server page shows what to enter in the router: one UDP port and your PC's address.
+- If yours can't, the server page shows what to enter in the router: one port number, for UDP (the game) and TCP (the invite page), and your PC's address.
 - Some internet providers share one address between many homes (CGNAT). Then nobody can reach your PC from outside, and EZ Host tells you so. You can ask the provider for a public IP address, or play over a free private network such as [ZeroTier](https://www.zerotier.com/).
 - Turn off your VPN while you host.
+
+**The invite link** opens a small page that runs on your PC while the server is on. It can't change anything, and it only answers to the exact link. Whoever has the link can join, so send it to friends only. **Friends' setup** can make a new link, which stops the old one, or turn the page off.
+
+**Plugins** need an add-on called [Carbon](https://carbonmod.gg), which EZ Host installs and updates by itself. It also powers the live map, inventories and most player tools. Plugins run on your PC, so only install ones you trust. You can turn it off per server and play plain Rust. Two things Rust doesn't allow: maps can't be uploaded from your PC (friends download a custom map from the same public link the server uses), and flying is only for admins, with the `noclip` command in the game.
 
 Plan for about 4.5 to 7 GB of memory for the server, depending on the map, on top of what the game uses. An SSD helps a lot. Rust's big monthly update usually starts a new map, and you and your friends need the same version of the game.
 
@@ -122,13 +133,13 @@ The server engine has no Electron dependency, so you can smoke-test it from the 
 npm run test:engine
 ```
 
-`npm test` runs the quick checks. `npm run test:rust` downloads the real Rust server (about 5 GB) and goes through creating, starting, changing, backing up and stopping one.
+`npm test` runs the quick checks. `npm run test:rust` downloads the real Rust server (about 5 GB) and goes through creating, starting, changing, backing up and stopping one. `npm run test:rust-plugins` does the same for plugins, the map and the player tools.
 
 | Folder | What's in it |
 |---|---|
 | `src/engine/` | The server engine (plain Node): Minecraft installs, Java, mod loaders, processes, RCON, playit.gg, backups |
 | `src/games/zomboid/` | Project Zomboid: SteamCMD, server runner, settings, Workshop, map |
-| `src/games/rust/` | Rust: server runner, settings, console connection, router and firewall |
+| `src/games/rust/` | Rust: server runner, settings, console connection, router and firewall, invite page, map and plugins. `plugin/EZHost.cs` is the small plugin the app talks to inside the game |
 | `src/main/` | Electron main process and the preload bridge |
 | `src/renderer/` | The UI (plain HTML, CSS and JS). The look is described in [DESIGN.md](../data/DESIGN.md) |
 | `scripts/` | Smoke tests and the icon renderer |

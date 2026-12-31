@@ -2638,6 +2638,7 @@ function renderMods() {
 // ---------- performance card ----------
 
 async function loadPerformance() {
+  if (isRust()) return loadRustAdvice();
   const id = state.selectedId;
   const body = $('perf-body');
   fill(body, el('p', { class: 'muted small' }, 'Checking…'));
@@ -2728,7 +2729,7 @@ async function updateMetrics() {
   if (!m || !document.getElementById('metrics-grid')) return;
   const rows = [
     ['CPU', m.cpuPercent == null ? '—' : `${m.cpuPercent.toFixed(1)}%`],
-    [current()?.game ? 'Server memory' : 'Java memory', m.memoryUsedMb == null ? '—' : `${formatMb(m.memoryUsedMb)}${isRust() ? '' : ` / ${formatMb(current()?.memoryMb || 0)}`}`],
+    [GAME_GLYPH[current()?.game] ? 'Server memory' : 'Java memory', m.memoryUsedMb == null ? '—' : `${formatMb(m.memoryUsedMb)}${isRust() ? '' : ` / ${formatMb(current()?.memoryMb || 0)}`}`],
     ['Host memory', `${formatMb(m.systemMemoryUsedMb)} / ${formatMb(m.systemMemoryMb)}`],
     ['Players', `${m.playerCount} / ${m.maxPlayers || '—'}`],
     isRust() ? ['Server speed', m.fps == null ? '—' : `${m.fps} FPS`] : ['Tick rate', m.tps == null ? 'Unavailable' : `${m.tps.toFixed(1)} TPS${m.msPerTick != null ? ` · ${m.msPerTick} ms per tick` : ''}`],
@@ -2742,7 +2743,7 @@ async function updateMetrics() {
   if (document.activeElement !== $('disk-warning-limit')) $('disk-warning-limit').value = m.diskWarningGb;
   $('metrics-note').textContent = m.diskWarning
     ? `Disk usage has passed the ${m.diskWarningGb} GB warning limit. Remove old backups or unused files.`
-    : current()?.game ? ''
+    : GAME_GLYPH[current()?.game] ? ''
     : m.tps == null ? 'The tick rate shows once the server is running (Minecraft 1.20.3+, Forge, NeoForge or Paper).'
     : m.msPerTick != null && m.msPerTick > 50 ? `The server is lagging: each tick takes ${m.msPerTick} ms (it should be under 50). Try the suggestions in "Make it run smoothly".`
     : '';
@@ -2921,7 +2922,7 @@ async function searchPlugins() {
 }
 
 async function loadFriends() {
-  if (current() && current().game) return; // the other games' steps come with the address
+  if (GAME_GLYPH[current()?.game]) return; // the other games' steps come with the address
   const id = state.selectedId;
   const s = current();
   if (!s) return;
@@ -3658,8 +3659,8 @@ const TOUR = [
   { target: '#new-server-btn', title: 'Make a server', text: 'Start here. For Minecraft, pick a profile you already play, a Modrinth modpack or plain Minecraft. For Zomboid, pick a world preset and your Workshop mods. For Rust, pick a map size and rules. Everything installs by itself.' },
   { target: '#server-list', title: 'Your servers', text: 'Every server you make shows up here. Click one to open it. Right-click for quick actions: rename, settings, open its folder, or delete it.' },
   { target: '#status-card', title: 'Start and stop', text: 'The big button starts or stops the server. The bar shows how far startup has got, and this card tells you in plain words if anything goes wrong.', needsServer: true },
-  { target: '#share-card', title: 'Let friends join', text: 'Connect playit.gg once and each server gets its own online address. Copy it and send it to your friends; they paste it into Multiplayer, Add Server. Rust works without playit.gg: the app shows the line to send your friends.', needsServer: true },
-  { target: '.tabs', title: 'Everything else', text: 'Players: who can join, OP, inventories. Mods: turn mods on or off and see problems. World: the map and pregenerating. Tools: performance tips and live health. Settings: this server\'s options and icon.', needsServer: true },
+  { target: '#share-card', title: 'Let friends join', text: 'Connect playit.gg once and each server gets its own online address. Copy it and send it to your friends; they paste it into Multiplayer, Add Server. For Rust, copy the invite link instead: friends open it and press Join.', needsServer: true },
+  { target: '.tabs', title: 'Everything else', text: 'Players: who can join, OP, inventories. Mods: turn mods on or off and see problems. Map or World: see who is where, live. Tools: performance tips and live health. Settings: this server\'s options and icon.', needsServer: true },
   { target: '#app-settings-btn', title: 'Make it yours', text: 'Change the theme, accent colour, panels, background, spacing and the status strip, set defaults for new servers, or watch this tutorial again.' },
   { title: "You're ready", text: 'Make a server, press Start, and share the address. Have fun!' },
 ];

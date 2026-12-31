@@ -38,7 +38,7 @@ function rustMenu(event, items) {
   closeMenu();
   const menu = $('player-menu');
   fill(menu, items.map((i) => (!i ? el('hr') : i.label !== undefined ? el('div', { class: 'menu-label' }, i.label)
-    : el('button', { role: 'menuitem', type: 'button', class: i.danger ? 'danger' : '', disabled: i.disabled, onclick: () => { closePlayerMenu(); i.run(); } }, i.text))));
+    : el('button', { role: 'menuitem', type: 'button', class: i.danger ? 'danger' : '', disabled: i.disabled, onclick: () => { closePlayerMenu(); setTimeout(i.run); } }, i.text)))); // later, so the same click cannot close a menu that opens next
   menu.classList.toggle('two', items.length > 16);
   menu.classList.remove('hidden');
   const rect = menu.getBoundingClientRect();
@@ -94,7 +94,7 @@ function renderRustNew() {
   const pick = (kind, size = r.size) => () => { r.kind = kind; r.size = size; if (kind === 'custom') $('rustnew-size').value = size; renderRustNew(); };
   fill($('rustnew-maps'),
     RUST_MAPS.map((m) => card(m.title, m.sub, `${m.size} · about ${formatMb(rustMemoryMb(m.size))} memory`, r.kind === 'size' && r.size === m.size, pick('size', m.size))),
-    card('Your own size', 'Choose the exact number.', '1000 to 6000', r.kind === 'custom', pick('custom'), '#'),
+    card('Your own size', 'Choose the exact number.', '1500 to 6000', r.kind === 'custom', pick('custom'), '#'),
     card('A map from a link', 'One you found on RustMaps, or a custom map somebody made.', 'RustMaps or .map file', r.kind === 'link', pick('link'), '🔗'));
   $('rustnew-size-row').classList.toggle('hidden', r.kind !== 'custom');
   $('rustnew-link-row').classList.toggle('hidden', r.kind !== 'link');
@@ -126,7 +126,7 @@ function checkRustForm() {
   return requireFields('rustnew-required', 'rustnew-create', [
     [$('rustnew-name').value.trim().length > 0, 'Give the server a name.', $('rustnew-name')],
     [Number.isInteger(players) && players >= 1 && players <= 200, 'Set max players to a number from 1 to 200.', $('rustnew-max')],
-    [r.kind !== 'custom' || (Number.isInteger(size) && size >= 1000 && size <= 6000), 'Set the map size to a number from 1000 to 6000.', $('rustnew-size')],
+    [r.kind !== 'custom' || (Number.isInteger(size) && size >= 1500 && size <= 6000), 'Set the map size to a number from 1500 to 6000.', $('rustnew-size')],
     [r.kind !== 'link' || /^https?:\/\/\S+$/i.test(link), 'Paste the link to the map.', $('rustnew-link')],
     [r.kind === 'link' || goodSeed($('rustnew-seed').value.trim()), 'A map seed is a number from 0 to 2147483647. Leave it empty for a random map.', $('rustnew-seed')],
   ]);
@@ -460,6 +460,8 @@ function vitals(p, live, run) {
     bar('Water', 'water', live.water, live.maxWater),
     el('div', { class: 'row wrap' },
       el('button', { class: 'btn', type: 'button', onclick: () => run('heal') }, 'Heal and feed'),
+      el('button', { class: `chip${live.safe ? ' on' : ''}`, type: 'button', 'aria-pressed': String(Boolean(live.safe)), title: 'No damage, hunger, cold or radiation until you turn it off or the server restarts', onclick: () => run('protect', { on: !live.safe }) }, 'Can\'t be hurt'),
+      el('button', { class: `chip${live.hidden ? ' on' : ''}`, type: 'button', 'aria-pressed': String(Boolean(live.hidden)), disabled: !live.online, title: 'Other players, animals and enemies cannot see them', onclick: () => run('hide', { on: !live.hidden }) }, 'Invisible'),
       states.map((t) => el('span', { class: 'badge warn' }, t))));
 }
 
@@ -505,6 +507,28 @@ async function changeAmount(item, run) {
   run('item-amount', { uid: item.uid, amount });
 }
 
+const HOW_MANY = [['One', 1], ['Three', 3], ['Six', 6], ['Twelve', 12]];
+
+/** Pick a vehicle, or animals and enemies and how many, and place them at `where` ({ x, z } or { player }). */
+async function rustPlaceMenu(event, id, alive, where, done) {
+  const all = await attempt(() => api.rustVehicles(id));
+  if (!all) return;
+  const place = async (thing, count) => {
+    const made = await attempt(() => api.rustMapAction(id, 'spawn', { vehicle: thing.id, count, ...where }));
+    if (made) { toast(`${thing.name}${(made.count || 1) > 1 ? ` × ${made.count}` : ''} placed ${where.player ? 'near them' : 'on the map'}`); if (done) done(); }
+  };
+  const items = [];
+  for (const group of new Set(all.filter((v) => v.alive === alive).map((v) => v.group))) {
+    items.push({ label: group });
+    for (const v of all.filter((q) => q.group === group)) {
+      items.push({ text: v.name, run: () => (alive
+        ? rustMenu(event, [{ label: `${v.name}: how many?` }, ...HOW_MANY.map(([text, count]) => ({ text, run: () => place(v, count) }))])
+        : place(v)) });
+    }
+  }
+  rustMenu(event, items);
+}
+
 function openRustPlayerMenu(event, player, extra = []) {
   const s = current();
   const running = s && s.status === 'running';
@@ -530,12 +554,43 @@ function openRustPlayerMenu(event, player, extra = []) {
     { label: 'Teleport' },
     ...others.map((o) => ({ text: `Send to ${o.name}`, disabled: !movable, run: act('tp-to', { target: o.steamId }) })),
     ...others.map((o) => ({ text: `Bring ${o.name} here`, disabled: !movable, run: act('tp-from', { target: o.steamId }) })),
-    others.length ? { label: 'Moderation' } : { label: 'Nobody else to send them to' },
+    others.length ? null : { text: 'Nobody else to send them to', disabled: true, run: () => {} },
+    { label: 'Send to them' },
+    { text: 'A vehicle…', disabled: !movable || !linked, run: () => rustPlaceMenu(event, s.id, false, { player: player.steamId }) },
+    { text: 'Animals or enemies…', disabled: !movable || !linked, run: () => rustPlaceMenu(event, s.id, true, { player: player.steamId }) },
+    { label: 'Moderation' },
     { text: 'Kill', disabled: !online, danger: true, run: ask('Kill', `Kill ${player.name}? They drop what they carry and respawn.`, 'kill') },
     { text: 'Kick', disabled: !online, danger: true, run: ask('Kick', `Kick ${player.name}? They can join again.`, 'kick') },
     player.banned ? { text: 'Unban', disabled: busy, run: act('pardon') }
       : { text: 'Ban', disabled: busy, danger: true, run: ask('Ban', `Ban ${player.name}? They can no longer join until you unban them.`, 'ban') },
   ].filter((x) => x !== undefined && x !== null));
+}
+
+// ---------- make it run smoothly ----------
+
+const ADVICE_ACTIONS = {
+  map: ['Choose another map', () => { switchTab('world'); $('rust-world-kind').scrollIntoView({ behavior: 'smooth', block: 'center' }); }],
+  fps: ['Limit it to 60', async (id) => { if (await attempt(async () => { await api.perfApplySettings(id); return true; })) toast('Done. It already counts.'); }],
+  restart: ['Restart every day at 05:00', async (id) => {
+    const tasks = await attempt(() => api.listTasks(id));
+    if (tasks && await attempt(() => api.saveTasks(id, [...tasks, { name: 'Daily restart', type: 'restart', frequency: 'daily', time: '05:00', dayOfWeek: 0, warningMinutes: 10, command: '', chainTaskId: null, enabled: true }]))) toast('Scheduled. You can change it under Backups & tasks.');
+  }],
+};
+
+async function loadRustAdvice() {
+  const id = state.selectedId;
+  const body = $('perf-body');
+  fill(body, el('p', { class: 'muted small' }, 'Checking…'));
+  const advice = await attempt(() => api.perfAdvice(id));
+  if (!advice || !advice.checks || id !== state.selectedId) return;
+  const order = { bad: 0, better: 1, good: 2 };
+  fill(body, el('ul', { class: 'advice' }, [...advice.checks].sort((a, b) => order[a.state] - order[b.state]).map((c) => {
+    const [text, run] = ADVICE_ACTIONS[c.action] || [];
+    return el('li', { class: c.state },
+      el('span', { class: 'advice-mark', role: 'img', 'aria-label': { bad: 'Problem', better: 'Could be better', good: 'Fine' }[c.state] }),
+      el('div', { class: 'grow' }, el('strong', {}, c.title), el('span', { class: 'muted small' }, c.text)),
+      text ? el('button', { class: 'btn', type: 'button', onclick: async () => { await run(id); if (c.action !== 'map') loadRustAdvice(); } }, text) : null);
+  })));
 }
 
 // ---------- settings ----------
@@ -615,7 +670,7 @@ async function startNewRustWorld() {
   const seed = $('rust-world-seed').value.trim();
   const mapLink = $('rust-world-link').value.trim();
   if (linked && !/^https?:\/\/\S+$/i.test(mapLink)) return toast('Paste the link to the map.', true);
-  if (!linked && (!Number.isInteger(size) || size < 1000 || size > 6000)) return toast('Set the map size to a number from 1000 to 6000.', true);
+  if (!linked && (!Number.isInteger(size) || size < 1500 || size > 6000)) return toast('Set the map size to a number from 1500 to 6000.', true);
   if (!linked && !goodSeed(seed)) return toast('A map seed is a number from 0 to 2147483647.', true);
   const wipe = $('rust-world-blueprints').checked;
   if (!(await confirmDialog(`Start "${s.name}" over on a new map? Every base, item and player position is removed${wipe ? ', and everyone forgets their blueprints' : '; learned blueprints stay'}. A backup is saved first, so you can go back from the Backups tab.`, { title: 'Start a new map?', confirmText: 'Start new map' }))) return;

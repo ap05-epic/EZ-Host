@@ -27,6 +27,7 @@ function hostOf(req, port) {
 function page({ info, address, hasMap }) {
   const line = `client.connect ${address}`;
   const nonce = crypto.randomBytes(12).toString('base64');
+  const zoom = Math.min(3, Math.max(1, Number(info.zoom) || 1)).toFixed(2);
   const html = `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -40,17 +41,27 @@ function page({ info, address, hasMap }) {
 <style nonce="${nonce}">
 :root{--bg:#08090b;--panel:#101216;--line:#23262d;--text:#eceef2;--muted:#969ca8;--accent:#ff7a1a}
 *{box-sizing:border-box}
-body{margin:0;min-height:100vh;background:var(--bg);color:var(--text);font:16px/1.55 "Segoe UI",system-ui,sans-serif;display:grid;place-items:center;padding:28px 18px}
-.map{position:fixed;inset:0;background:center/cover no-repeat;opacity:.55;filter:saturate(.85)}
-.shade{position:fixed;inset:0;background:linear-gradient(rgba(8,9,11,.5),rgba(8,9,11,.82)),radial-gradient(ellipse at 50% 45%,rgba(8,9,11,.1),#08090b 85%)}
+body{margin:0;min-height:100vh;background:var(--bg);color:var(--text);font:16px/1.55 "Segoe UI",system-ui,sans-serif;display:grid;place-items:center;padding:0 20px 40px;overflow-x:hidden}
+.glow{position:fixed;inset:-80px;background:center/cover no-repeat;opacity:.3;filter:blur(48px) saturate(1.3)}
+.glow::after{content:"";position:absolute;inset:0;background:radial-gradient(ellipse at 60% 40%,rgba(8,9,11,.25),#08090b 78%)}
 main{position:relative;width:min(560px,100%)}
+main.with-map{display:grid}
+.map{position:relative;height:46vh;min-height:230px;max-height:400px;margin:0 -20px -46px;overflow:hidden;-webkit-mask-image:linear-gradient(#000 45%,transparent);mask-image:linear-gradient(#000 45%,transparent)}
+.map img{display:block;width:100%;height:100%;object-fit:cover;transform:scale(${zoom})}
+main:not(.with-map){padding-top:40px}
+.words{position:relative;min-width:0}
+@media (min-width:940px){
+body{padding:40px 48px}
+main.with-map{width:min(1120px,100%);grid-template-columns:minmax(0,1fr) minmax(0,1.08fr);gap:56px;align-items:center}
+.map{order:2;height:auto;max-height:none;aspect-ratio:1;margin:0;border-radius:18px;box-shadow:0 0 0 1px rgba(255,255,255,.09),0 30px 80px rgba(0,0,0,.55);-webkit-mask-image:none;mask-image:none}
+}
 .state{display:inline-flex;align-items:center;gap:9px;font-size:14px;color:var(--muted)}
 .dot{width:9px;height:9px;border-radius:50%;background:#7b818d}
 .dot.on{background:#4fd18b;box-shadow:0 0 0 4px rgba(79,209,139,.16)}
 .dot.wait{background:#f0b34a}
 h1{font-size:clamp(30px,7vw,46px);line-height:1.08;letter-spacing:-.02em;margin:12px 0 10px;overflow-wrap:anywhere;text-wrap:balance}
 .about{color:var(--muted);margin:0 0 24px;white-space:pre-line;overflow-wrap:anywhere}
-.join{display:block;width:100%;border:0;border-radius:12px;background:var(--accent);color:#150a02;font:700 19px/1 inherit;font-family:inherit;padding:20px;cursor:pointer;text-align:center;text-decoration:none;transition:transform .12s ease,filter .12s ease}
+.join{display:block;width:100%;border:0;border-radius:12px;background:var(--accent);color:#150a02;font-family:inherit;font-weight:700;font-size:19px;line-height:1;padding:20px;cursor:pointer;text-align:center;text-decoration:none;transition:transform .12s ease,filter .12s ease}
 .join:hover{filter:brightness(1.08)}.join:active{transform:translateY(1px)}
 .join:focus-visible,button:focus-visible{outline:2px solid #fff;outline-offset:3px}
 .note{color:var(--muted);font-size:14px;margin:12px 2px 0}
@@ -59,15 +70,17 @@ h2{font-size:16px;margin:0 0 10px}
 ol{margin:0 0 14px;padding-left:20px;color:var(--muted)}ol b{color:var(--text)}
 .line{display:flex;gap:10px;align-items:center;border:1px solid var(--line);border-radius:10px;background:#0a0b0e;padding:8px 8px 8px 14px}
 code{flex:1;font:15px/1.4 Consolas,ui-monospace,monospace;overflow-wrap:anywhere;user-select:all}
-.copy{border:1px solid #343944;border-radius:8px;background:#191c22;color:var(--text);font:600 14px/1 inherit;font-family:inherit;padding:11px 15px;cursor:pointer}
+.copy{border:1px solid #343944;border-radius:8px;background:#191c22;color:var(--text);font-family:inherit;font-weight:600;font-size:14px;line-height:1;padding:11px 15px;cursor:pointer}
 .copy:hover{background:#22262e}
 .who{margin:18px 2px 0;color:var(--muted);font-size:14px}
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}
 </style>
 </head>
 <body>
-${hasMap ? '<div class="map" id="map"></div>' : ''}<div class="shade"></div>
-<main>
+${hasMap ? '<div class="glow" id="glow"></div>' : ''}
+<main${hasMap ? ' class="with-map"' : ''}>
+${hasMap ? '<div class="map"><img id="map" alt="The map of this server"></div>' : ''}
+<div class="words">
 <div class="state"><span class="dot" id="dot"></span><span id="state">Checking the server…</span></div>
 <h1>${escape(info.name)}</h1>
 ${info.description ? `<p class="about">${escape(info.description)}</p>` : '<p class="about">You are invited to a private Rust server.</p>'}
@@ -79,11 +92,12 @@ ${info.description ? `<p class="about">${escape(info.description)}</p>` : '<p cl
 <div class="line"><code id="line">${escape(line)}</code><button class="copy" id="copy" type="button">Copy</button></div>
 </section>
 <p class="who" id="who"></p>
+</div>
 </main>
 <script nonce="${nonce}">
 const $=(id)=>document.getElementById(id);
 const base=location.pathname.replace(/\\/+$/,'');
-if($('map'))$('map').style.backgroundImage='url("'+base+'/map.png")';
+if($('map')){$('map').src=base+'/map.png';$('glow').style.backgroundImage='url("'+base+'/map.png")'}
 const tell=()=>fetch(base+'/join',{method:'POST'}).catch(()=>{});
 $('join').addEventListener('click',tell);
 $('copy').addEventListener('click',()=>{

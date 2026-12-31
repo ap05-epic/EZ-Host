@@ -201,3 +201,16 @@ html[data-theme="hud"] .preset-name { font-family: 'Rajdhani', 'Segoe UI', sans-
   html[data-game="rust"] .tab { padding-inline: 9px; }
   html[data-theme="hud"][data-game="rust"] .tab { letter-spacing: 0.07em; }
 }
+
+/* ---------- make it run smoothly ---------- */
+.advice { list-style: none; margin: 0; padding: 0; }
+.advice li { display: flex; align-items: center; gap: 12px; padding: 12px 0; border-top: 1px solid var(--border); }
+.advice li:first-child { border-top: 0; padding-top: 2px; }
+.advice .grow { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.advice .small { line-height: 1.5; }
+.advice .btn { flex-shrink: 0; }
+.advice-mark { width: 10px; height: 10px; flex-shrink: 0; border-radius: 50%; }
+.advice .good .advice-mark { border-radius: 0; width: 6px; height: 11px; margin: -4px 2px 0; border: solid var(--muted); border-width: 0 2px 2px 0; transform: rotate(45deg); }
+.advice .good strong { font-weight: 500; }
+.advice .better .advice-mark { background: var(--warn); }
+.advice .bad .advice-mark { background: var(--danger); }

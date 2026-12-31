@@ -1,4 +1,4 @@
-// Vehicles the app can place in the world, with where Rust keeps them.
+// Vehicles, animals and enemies the app can place in the world, with where Rust keeps them.
 const BASE = 'assets/content/vehicles/';
 const list = [
   ['minicopter', 'Minicopter', 'Air', 'minicopter/minicopter.entity'],
@@ -29,6 +29,22 @@ const list = [
 
 const VEHICLES = list.map(([id, name, group, file]) => ({ id, name, group, prefab: `${BASE}${file}.prefab` }));
 
+// Living things come in groups and only on land.
+const AGENTS = 'assets/rust.ai/agents/';
+const CREATURES = [
+  ['chicken', 'Chicken', 'Animals', 'chicken/chicken'],
+  ['stag', 'Deer', 'Animals', 'stag/stag'],
+  ['boar', 'Boar', 'Animals', 'boar/boar'],
+  ['wolf', 'Wolf', 'Animals', 'wolf/wolf2'],
+  ['bear', 'Bear', 'Animals', 'bear/bear'],
+  ['polar-bear', 'Polar bear', 'Animals', 'bear/polarbear'],
+  ['crocodile', 'Crocodile', 'Animals', 'crocodile/crocodile'],
+  ['panther', 'Panther', 'Animals', 'panther/panther'],
+  ['tiger', 'Tiger', 'Animals', 'tiger/tiger'],
+  ['scientist', 'Scientist', 'Enemies', 'npcplayer/humannpc/scientist/scientistnpc_roam'],
+  ['scientist-heavy', 'Heavy scientist', 'Enemies', 'npcplayer/humannpc/scientist/scientistnpc_heavy'],
+].map(([id, name, group, file]) => ({ id, name, group, prefab: `${AGENTS}${file}.prefab`, alive: true }));
+
 // Others that drive around on their own or belong to a place on the map.
 const OTHERS = [
   [/^workcart/, 'Work cart'], [/^locomotive/, 'Locomotive'], [/^trainwagon/, 'Train wagon'], [/^hotairballoon/, 'Hot air balloon'],
@@ -47,4 +63,4 @@ function vehicleName(short) {
   return words ? words[0].toUpperCase() + words.slice(1) : 'Vehicle';
 }
 
-module.exports = { VEHICLES, vehicleName };
+module.exports = { VEHICLES, CREATURES, vehicleName };

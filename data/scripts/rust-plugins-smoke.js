@@ -65,7 +65,7 @@ async function main() {
   const { rust } = manager;
 
   step('Create with a preset');
-  const { id } = await rust.create({ name: 'Plugin test', worldSize: 1000, seed: 4242, hostSteamId: HOST, preset: 'duo', settings: { maxPlayers: 6 } });
+  const { id } = await rust.create({ name: 'Plugin test', worldSize: 1500, seed: 4711, hostSteamId: HOST, preset: 'duo', settings: { maxPlayers: 6 } });
   try {
     await until('install', () => manager.describe(id).status === 'stopped' && manager.describe(id).installed, 300);
     carbon.prepare(manager.serverDir(id), {});
@@ -89,8 +89,9 @@ async function main() {
       const i = await rust.map.info(id);
       return i.picture && i;
     }, 90);
+    console.log(`  ${info.monuments.map((m) => `${m.name} ${m.x},${m.z}`).join(' · ')}`);
     console.log(`  picture ${Math.round(info.picture.length / 1365)} KB, ${info.monuments.length} landmarks, size ${info.worldSize}`);
-    assert.strictEqual(info.worldSize, 1000);
+    assert.strictEqual(info.worldSize, 1500);
     await manager.rcon(id, 'eztest.players');
     rust.map.forget(id);
     const live = await rust.map.live(id);
@@ -102,7 +103,19 @@ async function main() {
     assert.ok(heli, 'no minicopter on the map');
     await rust.mapAction(id, 'remove', { entity: heli.id });
     assert.ok(!(await rust.map.live(id)).entities.some((e) => e.id === heli.id), 'the minicopter is still there');
-    for (const v of rust.vehicles()) await rust.mapAction(id, 'spawn', { vehicle: v.id, x: 0, z: 40 }).catch((err) => assert.fail(`${v.name}: ${err.message}`));
+    // Animals need dry, open ground, so first look which parts of this island have it.
+    const land = [];
+    for (const z of [240, 120, 0, -120, -240]) {
+      let row = '';
+      for (const x of [-240, -120, 0, 120, 240]) {
+        const ok = await rust.mapAction(id, 'spawn', { vehicle: 'chicken', x, z }).then(() => true, (err) => { assert.match(err.message, /open ground/); return false; });
+        row += ok ? ' o' : ' .';
+        if (ok) land.push({ x, z });
+      }
+      console.log(`  land${row}`);
+    }
+    assert.ok(land.length >= 6, 'almost nowhere to place an animal');
+    for (const v of rust.vehicles()) await rust.mapAction(id, 'spawn', { vehicle: v.id, ...land[0] }).catch((err) => assert.fail(`${v.name}: ${err.message}`));
 
     step('Player');
     rust.remember(id, [{ steamId: HOST, name: 'Test Host' }, { steamId: FRIEND, name: 'Test Friend' }]);
@@ -126,6 +139,17 @@ async function main() {
     await act('item-remove', { uid: axe.uid });
     await act('learn', { item: 'rifle.ak' });
     await act('tp-to', { target: FRIEND });
+    const bite = async () => Number((await manager.rcon(id, `eztest.bite ${HOST} 20`)).match(/health: ([\d.]+)/)[1]);
+    await act('heal');
+    assert.strictEqual((await act('protect', { on: true })).player.safe, true);
+    assert.strictEqual(await bite(), 100);
+    await act('protect', { on: false });
+    assert.ok(await bite() < 100);
+    assert.match(await manager.rcon(id, `eztest.hide ${HOST} true`), /hidden: True/);
+    assert.strictEqual((await rust.player(id, HOST)).live.hidden, true);
+    assert.match(await manager.rcon(id, `eztest.hide ${HOST} false`), /hidden: False/);
+    await assert.rejects(act('hide', { on: true }), /online/);
+    assert.strictEqual((await rust.mapAction(id, 'spawn', { vehicle: 'wolf', count: 6, player: FRIEND })).count, 6);
     await act('clear');
     p = await rust.player(id, HOST);
     assert.strictEqual(p.live.main.items.length + p.live.belt.items.length + p.live.wear.items.length, 0);

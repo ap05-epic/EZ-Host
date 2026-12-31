@@ -81,6 +81,7 @@ namespace Oxide.Plugins
         void Init()
         {
             ReadSettings();
+            WatchDamage();
         }
 
         void OnServerInitialized()
@@ -435,6 +436,8 @@ namespace Oxide.Plugins
                 z = Round(at.z),
                 facing = Round(player.IsConnected ? player.eyes.rotation.eulerAngles.y : player.transform.eulerAngles.y),
                 health = Round(player.health),
+                safe = safePlayers.Contains(player.userID.Get()),
+                hidden = player.isInvisible,
                 team = player.currentTeam.ToString(),
             };
         }
@@ -558,6 +561,33 @@ namespace Oxide.Plugins
 
         #endregion
 
+        #region Players nothing can hurt
+
+        // Only as long as the server runs: nobody should stay like this by accident.
+        readonly HashSet<ulong> safePlayers = new HashSet<ulong>();
+
+        void WatchDamage()
+        {
+            foreach (var hook in new[] { "OnEntityTakeDamage", "OnRunPlayerMetabolism" })
+            {
+                if (safePlayers.Count > 0) Subscribe(hook);
+                else Unsubscribe(hook);
+            }
+        }
+
+        object OnEntityTakeDamage(BasePlayer player, HitInfo info)
+        {
+            return player != null && safePlayers.Contains(player.userID.Get()) ? (object)true : null;
+        }
+
+        // No hunger, thirst, cold or radiation either.
+        object OnRunPlayerMetabolism(PlayerMetabolism body, BasePlayer player, float delta)
+        {
+            return player != null && safePlayers.Contains(player.userID.Get()) ? (object)true : null;
+        }
+
+        #endregion
+
         #region What the app can do
 
         // The ground at a spot on the map: on top of land, water, rocks and buildings, never inside them.
@@ -605,6 +635,33 @@ namespace Oxide.Plugins
             return value != null && double.TryParse(value.ToString(), out number) ? (int)Math.Max(least, Math.Min(most, Math.Round(number))) : otherwise;
         }
 
+        // Animals and enemies, spread out around a spot or a little away from a player.
+        object Creatures(string prefab, JObject input)
+        {
+            var player = input["id"] == null ? null : Find(input);
+            var middle = player == null ? Ground(input) : player.transform.position;
+            var near = player == null ? 0f : 14f;
+            var far = player == null ? 6f : 24f;
+            var count = Whole(input["count"], 1, 20, 1);
+            var made = 0;
+            // A little further out with every miss, so a rock or a pond in the way does not matter.
+            for (var tries = 0; made < count && tries < 40 + count * 6; tries++, far += 0.5f)
+            {
+                var way = Quaternion.Euler(0f, UnityEngine.Random.Range(0f, 360f), 0f) * Vector3.forward * UnityEngine.Random.Range(near, far);
+                var spot = Ground(new JObject { ["x"] = middle.x + way.x, ["z"] = middle.z + way.z });
+                // Dry, not too steep, and on the ground instead of on a roof or a cliff.
+                var land = TerrainMeta.HeightMap.GetHeight(spot);
+                if (land < 0.3f || WaterLevel.GetWaterDepth(spot, false, false) > 0.3f || TerrainMeta.HeightMap.GetSlope(spot) > 40f || spot.y - land > 2.5f) continue;
+                var creature = GameManager.server.CreateEntity(prefab, spot, Quaternion.Euler(0f, UnityEngine.Random.Range(0f, 360f), 0f));
+                if (creature == null) throw new Failed("Rust could not make that");
+                creature.enableSaving = false;
+                creature.Spawn();
+                made++;
+            }
+            if (made == 0) throw new Failed("There is no open ground there. Pick a flatter spot on land.");
+            return new { x = Round(middle.x), z = Round(middle.z), count = made };
+        }
+
         object Do(JObject input)
         {
             switch ((string)input["action"])
@@ -636,6 +693,26 @@ namespace Oxide.Plugins
                     if (water != null) player.metabolism.hydration.value = Mathf.Clamp(water.Value, 0f, player.metabolism.hydration.max);
                     player.metabolism.SendChanges();
                     player.SendNetworkUpdate();
+                    return Full(player);
+                }
+                case "protect":
+                {
+                    var player = Find(input);
+                    if ((bool?)input["on"] == false) safePlayers.Remove(player.userID.Get());
+                    else
+                    {
+                        safePlayers.Add(player.userID.Get());
+                        if (player.IsWounded()) player.StopWounded();
+                    }
+                    WatchDamage();
+                    return Full(player);
+                }
+                case "hide":
+                {
+                    var player = Find(input);
+                    if (!player.IsConnected) throw new Failed(player.displayName + " needs to be online for that");
+                    // The game's own command for admins, run as this player.
+                    ConVar.Debugging.invis(new ConsoleSystem.Arg(ConsoleSystem.Option.Server.FromConnection(player.net.connection), "debug.invis " + ((bool?)input["on"] == false ? "false" : "true")));
                     return Full(player);
                 }
                 case "teleport":
@@ -719,6 +796,7 @@ namespace Oxide.Plugins
                 {
                     var prefab = (string)input["prefab"] ?? "";
                     if (!prefab.StartsWith("assets/") || GameManager.server.FindPrefab(prefab) == null) throw new Failed("This version of Rust does not have that");
+                    if ((bool?)input["alive"] == true) return Creatures(prefab, input);
                     Vector3 at;
                     var turn = Quaternion.identity;
                     if (input["id"] != null)

@@ -74,6 +74,27 @@ namespace Oxide.Plugins
             arg.ReplyWith("result: " + (Interface.CallHook("CanUserLogin", arg.GetString(1), arg.GetString(0), arg.GetString(2)) ?? "let in"));
         }
 
+        /// A bite like a wolf's: Steam ID, damage. Answers with the health left.
+        [ConsoleCommand("eztest.bite")]
+        void Bite(ConsoleSystem.Arg arg)
+        {
+            var player = BasePlayer.FindAwakeOrSleepingByID(arg.GetULong(0));
+            player.Hurt(arg.GetFloat(1), Rust.DamageType.Bite, null, false);
+            arg.ReplyWith("health: " + player.health);
+        }
+
+        /// The app's own route needs someone who is really connected; this gives a stand-in just enough of a connection.
+        [ConsoleCommand("eztest.hide")]
+        void Hide(ConsoleSystem.Arg arg)
+        {
+            var player = BasePlayer.FindAwakeOrSleepingByID(arg.GetULong(0));
+            var line = new Network.Connection { player = player };
+            // Only made once someone joins, which is never in this test.
+            if (player.net.group.subscribers == null) player.net.group.subscribers = new List<Network.Connection>();
+            ConVar.Debugging.invis(new ConsoleSystem.Arg(ConsoleSystem.Option.Server.FromConnection(line), "debug.invis " + arg.GetString(1)));
+            arg.ReplyWith("hidden: " + player.isInvisible);
+        }
+
         [ConsoleCommand("eztest.rates")]
         void Rates(ConsoleSystem.Arg arg)
         {

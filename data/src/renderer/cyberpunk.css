@@ -164,6 +164,7 @@ html[data-theme="cyberpunk"] .btn-lg { font-size: 17px; padding: 12px 26px; }
 html[data-theme="cyberpunk"] input[type=text],
 html[data-theme="cyberpunk"] input[type=search],
 html[data-theme="cyberpunk"] input[type=number],
+html[data-theme="cyberpunk"] input[type=time],
 html[data-theme="cyberpunk"] input[type=password],
 html[data-theme="cyberpunk"] select,
 html[data-theme="cyberpunk"] textarea {
@@ -230,6 +231,7 @@ html[data-theme="cyberpunk"]:not([data-motion="off"]) .brand-name:hover,
 html[data-theme="cyberpunk"]:not([data-motion="off"]) .empty h1 { animation: cp-glitch 2.8s steps(1) infinite; }
 html[data-theme="cyberpunk"]:not([data-motion="off"]) .dot.running,
 html[data-theme="cyberpunk"]:not([data-motion="off"]) .dot.online { animation: cp-flicker 4s infinite; }
+html[data-theme="cyberpunk"] .status-card.running { overflow: clip; } /* the light must not make the page scroll sideways */
 html[data-theme="cyberpunk"]:not([data-motion="off"]) .status-card.running::after {
   content: '';
   position: absolute;

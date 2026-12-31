@@ -14,6 +14,7 @@
 // game cannot: positions, inventories, gather rates and a real friends-only door.
 const fs = require('fs');
 const fsp = require('fs/promises');
+const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
 const { ensureSteamCmd, appUpdate } = require('../zomboid/steamcmd');
@@ -26,14 +27,17 @@ const { RustPlugins } = require('./plugins');
 const { RustMap, parseEntities } = require('./map');
 const { RustOptions, PRESETS, SCENES, companionSettings, checkMapLink, readRustMapsLink } = require('./options');
 const { InviteServer, newToken, joinLink, INVITE_MINUTES } = require('./invite');
-const { VEHICLES } = require('./vehicles');
+const { VEHICLES, CREATURES } = require('./vehicles');
+const { rustAdvice, CALM_FPS } = require('./advice');
 const carbon = require('./carbon');
 const cfg = require('./config');
 
 const APP_ID = 258550;
 const NEEDED_DISK_GB = 7; // about 5.3 GB installed, plus room to download and for the world
 const FIRST_PORT = 28015;
-const MAP = { min: 1000, max: 6000, default: 3000 };
+// Rust takes 1000 and up, but below 1500 it makes next to no land: 1000 is a lighthouse in the sea.
+// A map shared with a link was picked by looking at it, so that one keeps its size.
+const MAP = { min: 1500, linkMin: 1000, max: 6000, default: 3000 };
 const MAX_SEED = 2147483647;
 const GAME_MODES = ['vanilla', 'softcore', 'hardcore'];
 // Files the game itself starts over when its monthly update resets the map.
@@ -56,7 +60,7 @@ const SEND = {
 const DEFAULTS = { 'decay.scale': '1', 'decay.upkeep': 'true', 'server.description': '', 'server.headerimage': '', 'server.url': '' };
 
 // What only the app's own plugin can do to a player.
-const COMPANION_ACTIONS = ['heal', 'vitals', 'teleport', 'teleport-to', 'item-amount', 'item-repair', 'item-remove', 'clear', 'learn'];
+const COMPANION_ACTIONS = ['heal', 'vitals', 'teleport', 'teleport-to', 'item-amount', 'item-repair', 'item-remove', 'clear', 'learn', 'protect', 'hide'];
 
 const exeName = () => (process.platform === 'win32' ? 'RustDedicated.exe' : 'RustDedicated');
 const whole = (value, min, max, fallback) => {
@@ -72,7 +76,7 @@ const onOff = (value, fallback) => (value === undefined ? fallback : /^(true|1|y
  * 1.5 GB on top is room for players and bases.
  */
 function memoryForMap(worldSize) {
-  const size = whole(worldSize, MAP.min, MAP.max, MAP.default);
+  const size = whole(worldSize, MAP.linkMin, MAP.max, MAP.default);
   return Math.ceil((2170 + 214 * (size / 1000) ** 2 + 1500) / 512) * 512;
 }
 
@@ -179,14 +183,18 @@ class RustGame {
     return this.updating;
   }
 
-  async checkDisk() {
-    let freeGb;
+  async freeDiskGb() {
     try {
       const stat = await fsp.statfs(this.m.paths.root);
-      freeGb = (stat.bavail * stat.bsize) / 1024 ** 3;
+      return (stat.bavail * stat.bsize) / 1024 ** 3;
     } catch {
-      return; // unknown: let Steam report a full disk itself
+      return null;
     }
+  }
+
+  async checkDisk() {
+    const freeGb = await this.freeDiskGb();
+    if (freeGb === null) return; // unknown: let Steam report a full disk itself
     if (freeGb < NEEDED_DISK_GB) throw new Error(`Rust needs about ${NEEDED_DISK_GB} GB of free space on this drive, and ${freeGb.toFixed(1)} GB is free.`);
   }
 
@@ -289,7 +297,7 @@ class RustGame {
   async chooseMap({ worldSize, seed, mapLink } = {}, before = {}) {
     const link = String(mapLink || '').trim();
     const shared = readRustMapsLink(link);
-    if (shared) return { worldSize: whole(shared.worldSize, MAP.min, MAP.max, MAP.default), seed: whole(shared.seed, 0, MAX_SEED, 0), customMap: null };
+    if (shared) return { worldSize: whole(shared.worldSize, MAP.linkMin, MAP.max, MAP.default), seed: whole(shared.seed, 0, MAX_SEED, 0), customMap: null };
     const plain = { worldSize: whole(worldSize, MAP.min, MAP.max, before.worldSize || MAP.default), seed: whole(seed, 0, MAX_SEED, randomSeed()) };
     if (!link) return { ...plain, customMap: null };
     const { url, name } = await checkMapLink(link);
@@ -569,13 +577,15 @@ class RustGame {
 
   describePage(id) {
     const { hostname, description, maxPlayers } = this.settings(id);
+    const saved = this.map.saved(id);
     return {
       name: hostname,
       description,
       maxPlayers,
       status: this.m.isRunning(id) ? 'running' : 'starting',
       players: this.m.players(id),
-      picture: this.map.saved(id) ? this.map.files(id).picture : null,
+      picture: saved ? this.map.files(id).picture : null,
+      zoom: saved ? this.map.seaZoom(saved) : 1,
     };
   }
 
@@ -914,9 +924,9 @@ class RustGame {
     return PRESETS.map(({ id, name, tag, about }) => ({ id, name, tag: tag || null, about }));
   }
 
-  /** Vehicles that can be placed: [{ id, name, group }]. */
+  /** Vehicles, animals and enemies that can be placed: [{ id, name, group, alive }]. */
   vehicles() {
-    return VEHICLES.map(({ id, name, group }) => ({ id, name, group }));
+    return [...VEHICLES, ...CREATURES].map(({ id, name, group, alive }) => ({ id, name, group, alive: Boolean(alive) }));
   }
 
   /** Something done from the live map, at a spot or to a thing on it. */
@@ -929,9 +939,10 @@ class RustGame {
       case 'teleport': return this.ask(id, 'do', { action: 'teleport', id: steamId, ...spot });
       case 'airdrop': return this.ask(id, 'do', { action: 'airdrop', ...spot });
       case 'spawn': {
-        const vehicle = VEHICLES.find((v) => v.id === args.vehicle);
-        if (!vehicle) throw new Error('Pick a vehicle from the list');
-        return this.ask(id, 'do', { action: 'spawn', prefab: vehicle.prefab, fuel: 100, ...(steamId ? { id: steamId } : spot) });
+        const thing = [...VEHICLES, ...CREATURES].find((v) => v.id === args.vehicle);
+        if (!thing) throw new Error('Pick something from the list');
+        const kind = thing.alive ? { alive: true, count: whole(args.count, 1, 20, 1) } : { fuel: 100 };
+        return this.ask(id, 'do', { action: 'spawn', prefab: thing.prefab, ...kind, ...(steamId ? { id: steamId } : spot) });
       }
       case 'remove': return this.ask(id, 'do', { action: 'remove', entity: String(args.entity) });
       default: throw new Error('Unknown action');
@@ -1060,6 +1071,35 @@ class RustGame {
     } catch {
       return null;
     }
+  }
+
+  /** What would make this server run better: { checks, fpsLimit }. */
+  async advice(id) {
+    const { worldSize, maxPlayers } = this.options(id);
+    const now = this.m.isRunning(id) ? await this.m.rcon(id, 'serverinfo').then(JSON.parse).catch(() => ({})) : {};
+    const limit = (await this.rules.view(id)).groups.flatMap((g) => g.options).find((o) => o.key === 'fps.limit');
+    return {
+      rust: true,
+      checks: rustAdvice({
+        totalMb: Math.round(os.totalmem() / 1048576),
+        serverMb: memoryForMap(worldSize),
+        worldSize: Number(worldSize),
+        players: Number(maxPlayers) || 10,
+        fpsLimit: Number(limit ? limit.value : 240),
+        fps: Number.isFinite(now.Framerate) && now.Uptime > 120 ? Math.round(now.Framerate) : null,
+        entities: Number.isFinite(now.EntityCount) ? now.EntityCount : null,
+        uptimeSeconds: Number(now.Uptime) || 0,
+        freeDiskGb: await this.freeDiskGb(),
+        dailyRestart: this.m.listTasks(id).some((t) => t.enabled && ['restart', 'new-map'].includes(t.type) && (t.type === 'restart' || t.frequency === 'daily')),
+      }),
+    };
+  }
+
+  /** Limit how hard the server works. Not a rule of the game, so a preset stays "in use". */
+  async calmDown(id) {
+    const { preset } = this.options(id);
+    await this.rules.save(id, { 'fps.limit': CALM_FPS });
+    await this.setOptions(id, { preset: preset || null });
   }
 
   // ---------- settings ----------

@@ -3,7 +3,8 @@
 //
 //   node scripts/rust-smoke.js [data folder]
 //
-// Works on Windows and Linux. Downloads about 5 GB the first time; pass a data
+// Works on Windows and Linux (there, `tar` has to be bsdtar like on Windows, or
+// restoring a backup fails). Downloads about 5 GB the first time; pass a data
 // folder that already has games/rust-server to skip that. Set EZHOST_TEST_ARGS to
 // add start options, e.g. "+server.autoUploadMap false" on a network that blocks it.
 const assert = require('assert');
@@ -26,8 +27,8 @@ async function main() {
     const router = {
       name: 'Test router', localAddress: '192.168.1.20',
       externalAddress: async () => '203.0.113.7',
-      open: async (port) => calls.push(`open ${port}`),
-      close: async (port) => calls.push(`close ${port}`),
+      open: async (port, _description, protocol = 'UDP') => calls.push(`open ${port} ${protocol}`),
+      close: async (port, protocol = 'UDP') => calls.push(`close ${port} ${protocol}`),
     };
     const real = RustConnection.prototype.start;
     RustConnection.prototype.start = function start() {
@@ -74,7 +75,7 @@ async function main() {
 
   step('Create');
   const { id } = await manager.rust.create({
-    name: 'Anna\'s "Rust" & Friends', worldSize: 1000, seed: 1234,
+    name: 'Anna\'s "Rust" & Friends', worldSize: 1500, seed: 1234,
     settings: { pve: true, decay: false, radiation: false, maxPlayers: 6, description: 'Line one\nLine two' },
     hostSteamId: '76561198000000009',
   });
@@ -94,7 +95,7 @@ async function main() {
     const ask = async (name) => (await manager.rcon(id, name)).replace(/^[^:]*:\s*/, '').replace(/^"|"$/g, '');
     const expected = {
       'server.hostname': "Anna's Rust & Friends", 'server.pve': 'True', 'decay.scale': '0', 'decay.upkeep': 'False',
-      'server.radiation': 'False', 'server.maxplayers': '6', 'server.worldsize': '1000', 'server.seed': '1234', 'app.port': '-1',
+      'server.radiation': 'False', 'server.maxplayers': '6', 'server.worldsize': '1500', 'server.seed': '1234', 'app.port': '-1',
     };
     for (const [name, value] of Object.entries(expected)) {
       const got = await ask(name);
@@ -129,7 +130,7 @@ async function main() {
     const log = (line) => fs.appendFileSync(proc.logFile, `${line}\n`);
     log(`203.0.113.50:61000/${FRIEND}/Stran"ger joined [windows/${FRIEND}]`);
     await settle(1500);
-    assert.deepStrictEqual(manager.whitelistStatus(id).refused, [{ steamId: FRIEND, name: 'Stran"ger' }]);
+    assert.deepStrictEqual(manager.whitelistStatus(id).refused.map(({ steamId, name }) => ({ steamId, name })), [{ steamId: FRIEND, name: 'Stran"ger' }]);
     await manager.whitelistAdd(id, FRIEND);
     assert.ok(manager.whitelistStatus(id).players.some((p) => p.steamId === FRIEND));
     assert.deepStrictEqual(manager.whitelistStatus(id).refused, []);
@@ -168,7 +169,8 @@ async function main() {
     assert.strictEqual(stopped.status, 'stopped');
     assert.strictEqual(stopped.crashed, false);
     await settle(200);
-    assert.deepStrictEqual(calls, [`open ${stopped.port}`, `close ${stopped.port}`]);
+    // UDP for the game, TCP for the invite page.
+    assert.deepStrictEqual([...calls].sort(), ['close', 'open'].flatMap((what) => [`${what} ${stopped.port} TCP`, `${what} ${stopped.port} UDP`]));
 
     step('Second start keeps the world');
     const saves = manager.rust.saves(id);
@@ -181,7 +183,7 @@ async function main() {
     assert.strictEqual(await ask('server.hostname'), 'Second name');
 
     step('Two servers on one port');
-    const { id: other } = await manager.rust.create({ name: 'Same port', worldSize: 1000, seed: 1234 });
+    const { id: other } = await manager.rust.create({ name: 'Same port', worldSize: 1500, seed: 1234 });
     try {
       await waitFor(other, 'stopped');
       assert.notStrictEqual(manager.describe(other).port, manager.describe(id).port);
@@ -200,8 +202,8 @@ async function main() {
     assert.strictEqual(manager.describe(id).crashed, false);
 
     step('New map');
-    const fresh = await manager.rust.newWorld(id, { worldSize: 1500 });
-    assert.strictEqual(fresh.worldSize, 1500);
+    const fresh = await manager.rust.newWorld(id, { worldSize: 1750 });
+    assert.strictEqual(fresh.worldSize, 1750);
     assert.notStrictEqual(fresh.seed, 1234);
     assert.strictEqual(fresh.hasWorld, false);
     assert.strictEqual((await manager.listBackups(id)).length, 2);
@@ -211,7 +213,7 @@ async function main() {
     const oldest = (await manager.listBackups(id)).pop();
     await manager.restoreBackup(id, oldest.id);
     const back = manager.rust.settings(id);
-    assert.deepStrictEqual([back.worldSize, back.seed, back.hasWorld], [1000, 1234, true]);
+    assert.deepStrictEqual([back.worldSize, back.seed, back.hasWorld], [1500, 1234, true]);
     await manager.start(id);
     await waitFor(id, 'running');
     assert.strictEqual(manager.processes.get(id).newWorld, false);

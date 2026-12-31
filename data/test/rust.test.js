@@ -16,7 +16,8 @@ const options = require('../src/games/rust/options');
 const map = require('../src/games/rust/map');
 const { PICKS, readHeader, isPlugin } = require('../src/games/rust/plugins');
 const { InviteServer, joinLink, plainIp } = require('../src/games/rust/invite');
-const { VEHICLES, vehicleName } = require('../src/games/rust/vehicles');
+const { VEHICLES, CREATURES, vehicleName } = require('../src/games/rust/vehicles');
+const { rustAdvice } = require('../src/games/rust/advice');
 const { ensureSteamCmd } = require('../src/games/zomboid/steamcmd');
 
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'ezhost-rust-'));
@@ -350,8 +351,16 @@ test('plugin files are recognised', () => {
   const header = readHeader(source);
   assert.deepStrictEqual([header.name, header.version, header.author, header.needs, header.commands], ['QuickSort', '1.2.3', 'Someone', ['CopyPaste'], ['sort']]);
   assert.strictEqual(new Set(PICKS.map((p) => p.name)).size, PICKS.length);
-  for (const v of VEHICLES) assert.match(v.prefab, /^assets\/[a-z0-9_./ -]+\.prefab$/, v.name);
+  for (const v of [...VEHICLES, ...CREATURES]) assert.match(v.prefab, /^assets\/[a-z0-9_./ -]+\.prefab$/, v.name);
   assert.deepStrictEqual(['4module_car_spawned.entity', 'rhib.deepsea', 'workcart.entity', 'magnetcrane.entity', 'space_ship.entity'].map(vehicleName), ['Large car', 'RHIB', 'Work cart', 'Magnet crane', 'Space ship']);
+});
+
+test('a made map is never so small that it is all sea, and a shared map keeps its size', async () => {
+  const { RustGame } = require('../src/games/rust');
+  const choose = (what, before) => RustGame.prototype.chooseMap(what, before);
+  assert.strictEqual((await choose({ worldSize: 1000, seed: 5 })).worldSize, 1500);
+  assert.strictEqual((await choose({ worldSize: 9999 })).worldSize, 6000);
+  assert.deepStrictEqual(await choose({ mapLink: 'https://rustmaps.com/map/1000_5' }), { worldSize: 1000, seed: 5, customMap: null });
 });
 
 // ---------- inviting friends ----------
@@ -378,4 +387,40 @@ test('the invite page needs its secret, hides nothing dangerous and reports who 
   }
   assert.strictEqual(plainIp('::ffff:203.0.113.9'), '203.0.113.9');
   assert.strictEqual(joinLink('203.0.113.7:28015'), 'steam://run/252490//+connect%20203.0.113.7:28015');
+});
+
+test('the invite page shows the map zoomed in on the island, and nothing in its place without one', async () => {
+  const zoom = map.RustMap.prototype.seaZoom({ worldSize: 1500, scale: 1 });
+  assert.strictEqual(zoom.toFixed(2), '1.67');
+  assert.strictEqual(map.RustMap.prototype.seaZoom({ worldSize: 4000, scale: 0.5 }), 1.5);
+  const shown = async (extra) => {
+    const page = new InviteServer({ port: 0, token: 'abcdefghjkmn', describe: () => ({ name: 'Island', players: [], maxPlayers: 6, ...extra }) });
+    await page.start();
+    try {
+      return await (await fetch(`http://127.0.0.1:${page.port}/abcdefghjkmn`, { headers: { connection: 'close' } })).text();
+    } finally {
+      page.stop();
+    }
+  };
+  assert.match(await shown({ picture: 'x.png', zoom }), /scale\(1\.67\)/);
+  assert.match(await shown({ picture: 'x.png', zoom: '9;}body{' }), /scale\(1\.00\)/);
+  assert.ok(!(await shown({})).includes('id="map"'));
+});
+
+test('advice names what is worth changing on this PC and stays quiet otherwise', () => {
+  const calm = { totalMb: 32768, serverMb: 5632, worldSize: 3000, players: 6, fpsLimit: 60, fps: 58, entities: 40000, uptimeSeconds: 3600, freeDiskGb: 200, dailyRestart: true };
+  const states = (change) => Object.fromEntries(rustAdvice({ ...calm, ...change }).map((c) => [c.id, c.state]));
+  assert.ok(Object.values(states({})).every((s) => s === 'good'), JSON.stringify(states({})));
+  assert.strictEqual(states({ totalMb: 8192 }).memory, 'bad');
+  assert.strictEqual(states({ totalMb: 16384 }).memory, 'better');
+  assert.strictEqual(states({ worldSize: 4500 }).map, 'better');
+  assert.strictEqual(states({ worldSize: 4500, players: 60 }).map, 'good');
+  assert.strictEqual(states({ fpsLimit: 240 }).fps, 'better');
+  assert.strictEqual(states({ fpsLimit: -1 }).fps, 'better');
+  assert.strictEqual(states({ fps: 12 }).speed, 'bad');
+  assert.strictEqual(states({ fps: null }).speed, undefined);
+  assert.strictEqual(states({ dailyRestart: false }).restart, 'better');
+  assert.strictEqual(states({ dailyRestart: false, uptimeSeconds: 60 * 3600 }).restart, 'bad');
+  assert.strictEqual(states({ freeDiskGb: 3 }).disk, 'bad');
+  assert.strictEqual(states({ entities: 200000 }).world, 'better');
 });

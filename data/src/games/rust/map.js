@@ -78,6 +78,11 @@ class RustMap {
     }
   }
 
+  /** How far to zoom in so the island fills a square, without the empty sea around the picture. */
+  seaZoom({ worldSize, scale }) {
+    return 1 + (2 * MARGIN) / (worldSize * (scale || 1));
+  }
+
   /** Everything the map screen needs once. The picture is only sent when asked for. */
   async info(id, { picture = true } = {}) {
     const running = this.m.isRunning(id);

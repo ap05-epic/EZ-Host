@@ -334,7 +334,7 @@ const RustMapView = (() => {
     if (hit.kind === 'player') {
       const p = hit.thing;
       const mood = p.dead ? 'Dead' : p.wounded ? 'Knocked down' : p.sleeping || !p.online ? 'Asleep' : 'Playing';
-      return [p.name || p.id, [mood, p.health != null && !p.dead ? `${Math.round(p.health)} health` : null, square(p.x, p.z)].filter(Boolean).join(' · ')];
+      return [p.name || p.id, [mood, p.health != null && !p.dead ? `${Math.round(p.health)} health` : null, p.safe ? 'can\'t be hurt' : null, p.hidden ? 'invisible' : null, square(p.x, p.z)].filter(Boolean).join(' · ')];
     }
     const e = hit.thing;
     const more = e.more || {};
@@ -362,18 +362,6 @@ const RustMapView = (() => {
     refresh();
   };
 
-  function vehicleMenu(event, x, z) {
-    attempt(() => api.rustVehicles(m.id)).then((all) => {
-      if (!all) return;
-      const items = [];
-      for (const group of new Set(all.map((v) => v.group))) {
-        items.push({ label: group });
-        for (const v of all.filter((q) => q.group === group)) items.push({ text: v.name, run: () => act(`${v.name} placed in ${square(x, z) || 'the sea'}`, 'spawn', { vehicle: v.id, x, z }) });
-      }
-      rustMenu(event, items);
-    });
-  }
-
   function groundItems(event, x, z) {
     const canAct = m.live.linked;
     const items = [{ label: square(x, z) || 'Open sea' }];
@@ -382,7 +370,8 @@ const RustMapView = (() => {
     if (m.live.players.length) items.push(null);
     items.push(
       { text: 'Drop an airdrop here', run: () => act('A plane is on its way', 'airdrop', { x, z }) },
-      { text: 'Place a vehicle here…', run: () => vehicleMenu(event, x, z) });
+      { text: 'Place a vehicle here…', run: () => rustPlaceMenu(event, m.id, false, { x, z }, refresh) },
+      { text: 'Place animals or enemies here…', run: () => rustPlaceMenu(event, m.id, true, { x, z }, refresh) });
     return items;
   }
 

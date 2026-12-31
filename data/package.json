@@ -11,6 +11,7 @@
     "make-icon": "electron scripts/make-icon.js",
     "test:engine": "node scripts/engine-smoke.js",
     "test:rust": "node scripts/rust-smoke.js",
+    "test:rust-plugins": "node scripts/rust-plugins-smoke.js",
     "make-installer-art": "electron scripts/make-installer-art.js"
   },
   "author": "Ish-2601",

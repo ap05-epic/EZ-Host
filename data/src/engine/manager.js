@@ -844,6 +844,7 @@ class ServerManager extends EventEmitter {
 
   /** What would make this server run smoother, with the current values. */
   async performanceAdvice(id) {
+    if (this.isRust(id)) return this.rust.advice(id);
     const config = this.readConfig(id);
     const props = this.readProperties(id);
     const modsDir = path.join(this.serverDir(id), 'mods');
@@ -880,6 +881,7 @@ class ServerManager extends EventEmitter {
 
   /** Apply the recommended settings from performanceAdvice. They take effect on the next start. */
   async applyPerformanceSettings(id) {
+    if (this.isRust(id)) return this.rust.calmDown(id);
     const advice = await this.performanceAdvice(id);
     const patch = {};
     for (const s of advice.settings) patch[s.key] = s.recommended;
