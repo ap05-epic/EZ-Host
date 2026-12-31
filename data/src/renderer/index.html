@@ -3,9 +3,10 @@
 <head>
   <meta charset="utf-8" />
   <meta http-equiv="Content-Security-Policy"
-        content="default-src 'self'; img-src 'self' https://cdn.modrinth.com https://mc-heads.net https://mcasset.cloud https://project-crafting.github.io https://steamuserimages-a.akamaihd.net https://images.steamusercontent.com data:; style-src 'self'; script-src 'self'" />
+        content="default-src 'self'; img-src 'self' https://cdn.modrinth.com https://mc-heads.net https://mcasset.cloud https://project-crafting.github.io https://steamuserimages-a.akamaihd.net https://images.steamusercontent.com https://files.facepunch.com https://oxidemodusercontent.com https://*.oxidemodusercontent.com https://assets.umod.org data:; style-src 'self'; script-src 'self'" />
   <title>EZ Host</title>
   <link rel="stylesheet" href="styles.css" />
+  <link rel="stylesheet" href="rust.css" />
   <link rel="stylesheet" href="cyberpunk.css" />
   <link rel="stylesheet" href="hud.css" />
   <script src="theme-boot.js"></script>
@@ -22,6 +23,7 @@
     <div class="game-switch" role="tablist" aria-label="Game">
       <button class="game-btn" type="button" data-game="minecraft"><span class="game-glyph">⛏</span> Minecraft <span class="game-count" id="count-minecraft"></span></button>
       <button class="game-btn" type="button" data-game="zomboid"><span class="game-glyph">☣</span> Project Zomboid <span class="game-count" id="count-zomboid"></span></button>
+      <button class="game-btn" type="button" data-game="rust"><span class="game-glyph">⚒</span> Rust <span class="game-count" id="count-rust"></span></button>
     </div>
     <button id="new-server-btn" class="btn btn-primary btn-block">+ New server</button>
     <div class="sidebar-label">Your servers</div>
@@ -114,6 +116,54 @@
         <p class="muted small zbnew-fresh-only">World rules (zombie count and speed, loot, day length, start date and about 270 more) come next: the server opens on its World rules page before its first start.</p>
         <ul id="zbnew-required" class="required-list"></ul>
         <div class="row"><button id="zbnew-create" class="btn btn-primary btn-lg" type="submit">Create server</button><span id="zbnew-summary" class="muted small"></span></div>
+      </form>
+    </section>
+
+    <!-- New Rust server -->
+    <section id="view-rustnew" class="view hidden">
+      <header class="page-head">
+        <h1>New Rust server</h1>
+        <p class="muted">Your own private island for you and your friends, running on this PC. The first one downloads the server from Steam (about 5 GB).</p>
+      </header>
+      <form id="rustnew-form" class="zbnew">
+        <section class="card form">
+          <h3><span class="step-dot active">1</span> Name and players</h3>
+          <label>Server name <span class="req">required</span> <input id="rustnew-name" type="text" maxlength="64" required placeholder="Give your server a name" /></label>
+          <div class="grid-2">
+            <label>Max players <input id="rustnew-max" type="number" min="1" max="200" value="10" /></label>
+            <label>Admin <select id="rustnew-host"></select>
+              <span class="muted small">Admins can give items, teleport and change the weather. You can add more later.</span></label>
+          </div>
+        </section>
+        <section class="card">
+          <h3><span class="step-dot active">2</span> How do you want to play?</h3>
+          <p class="muted small">A starting point. Every rule can be changed later, also while people play.</p>
+          <div id="rustnew-presets" class="preset-grid"></div>
+        </section>
+        <section class="card">
+          <h3><span class="step-dot active">3</span> The map</h3>
+          <p class="muted small">Every map is made just for your server. Smaller maps start faster and use less memory.</p>
+          <div id="rustnew-maps" class="pack-grid"></div>
+          <div class="form">
+            <label id="rustnew-size-row" class="hidden">Exact map size <input id="rustnew-size" type="number" min="1500" max="6000" step="50" value="2500" /></label>
+            <label id="rustnew-link-row" class="hidden">Link to the map <input id="rustnew-link" type="text" maxlength="500" placeholder="https://rustmaps.com/map/… or a direct link to a .map file" autocomplete="off" spellcheck="false" />
+              <span class="muted small">A map page from RustMaps works, and so does a direct link to a .map file, for example from Dropbox. Your friends' games download the file from the same link, so it has to stay online. Google Drive links do not work for this.</span></label>
+            <label id="rustnew-seed-row">Map seed (optional) <input id="rustnew-seed" type="text" inputmode="numeric" maxlength="10" placeholder="Random" autocomplete="off" />
+              <span class="muted small">The same size and seed always make the same map, so you can copy one you like.</span></label>
+          </div>
+          <p id="rustnew-memory" class="muted small"></p>
+        </section>
+        <section class="card form">
+          <h3><span class="step-dot active">4</span> Plugins and friends</h3>
+          <div class="stack">
+            <label class="checkbox"><input id="rustnew-plugins" type="checkbox" checked /> Use plugins: needed for faster gathering, inventories and actions on the map. Friends install nothing.</label>
+            <label class="checkbox"><input id="rustnew-friends" type="checkbox" checked /> Friends only: nobody gets in without your invite link or your yes</label>
+            <label class="checkbox"><input id="rustnew-port" type="checkbox" checked /> Open the port on my router automatically</label>
+          </div>
+          <p class="muted small">Friends connect straight to this PC, so your router has to let them in. Many home routers do this automatically; if yours does not, the app shows what to type.</p>
+        </section>
+        <ul id="rustnew-required" class="required-list"></ul>
+        <div class="row"><button id="rustnew-create" class="btn btn-primary btn-lg" type="submit">Create server</button></div>
       </form>
     </section>
 
@@ -255,6 +305,7 @@
         <button class="tab" data-tab="players">Players</button>
         <button class="tab" data-tab="mods">Mods</button>
         <button class="tab" data-tab="world">World</button>
+        <button class="tab rust-only" data-tab="rules">Rules</button>
         <button class="tab" data-tab="console">Console</button>
         <button class="tab" data-tab="backups">Backups & tasks</button>
         <button class="tab" data-tab="files">Files</button>
@@ -266,6 +317,15 @@
         <div class="card zb-only">
           <h3>How friends join</h3>
           <div id="zb-join"></div>
+        </div>
+        <div class="card rust-only">
+          <div class="map-head"><h3>Invite link</h3><span class="spacer"></span>
+            <label class="switch"><input id="invite-enabled" type="checkbox" /><span class="switch-track"></span><span id="invite-label">On</span></label></div>
+          <div id="rust-invite"></div>
+        </div>
+        <div class="card rust-only">
+          <h3>How friends join</h3>
+          <div id="rust-join"></div>
         </div>
         <div class="card">
           <h3>What your friends' Minecraft needs</h3>
@@ -336,6 +396,23 @@
       </div>
 
       <div id="tab-mods" class="tab-panel hidden">
+        <div class="card rust-only">
+          <div class="map-head"><h3>Plugins</h3><span class="spacer"></span>
+            <label class="switch"><input id="plug-enabled" type="checkbox" /><span class="switch-track"></span><span id="plug-switch-label">Plugins</span></label></div>
+          <div id="plug-status"></div>
+        </div>
+        <div id="plug-installed-card" class="card rust-only">
+          <div class="map-head"><h3>On this server</h3><span id="plug-count" class="badge"></span><span class="spacer"></span>
+            <button id="plug-updates" class="btn btn-ghost" type="button">Check for updates</button></div>
+          <ul id="plug-list" class="plug-list"></ul>
+        </div>
+        <div id="plug-add-card" class="card rust-only">
+          <div class="map-head"><h3>Add plugins</h3><span class="spacer"></span>
+            <button id="plug-picks" class="btn btn-ghost hidden" type="button">Back to the best picks</button>
+            <button id="plug-file" class="btn btn-ghost" type="button">Add a .cs file…</button></div>
+          <form id="plug-search-form" class="search"><input id="plug-search" type="search" placeholder="Search all plugins on uMod, e.g. backpack, homes, skins" autocomplete="off" /><button class="btn" type="submit">Search</button></form>
+          <div id="plug-results"></div>
+        </div>
         <div id="mods-problems" class="card hidden">
           <h3>Problems found</h3>
           <p class="muted small">These mods caused trouble or only work in the game itself, not on a server. Turned-off mods stay in the server folder, so you can turn them back on.</p>
@@ -370,6 +447,52 @@
       </div>
 
       <div id="tab-world" class="tab-panel hidden">
+        <div class="rust-only rmap">
+          <div class="card rmap-card">
+            <div id="rmap-stage" class="rmap-stage">
+              <canvas id="rmap-canvas" tabindex="0" aria-label="Live map. Arrow keys move, plus and minus zoom, 0 shows the whole map."></canvas>
+              <div id="rmap-empty" class="rmap-empty"></div>
+              <div id="rmap-clock" class="rmap-clock"></div>
+              <div class="rmap-zoom">
+                <button id="rmap-in" type="button" title="Zoom in" aria-label="Zoom in">+</button>
+                <button id="rmap-out" type="button" title="Zoom out" aria-label="Zoom out">−</button>
+                <button id="rmap-fit" type="button" title="Whole map" aria-label="Whole map">⛶</button>
+              </div>
+              <div id="rmap-coords" class="rmap-coords"></div>
+              <div id="rmap-tip" class="rmap-tip hidden"></div>
+            </div>
+            <div id="rmap-layers" class="chips"></div>
+            <p class="muted small">Right-click the map, a player or a thing for actions. Drag to move, scroll to zoom.
+              <button id="rmap-redraw" class="link-btn" type="button">Draw the map again</button>
+              <span id="rmap-note" class="hidden">Without plugins the map shows players who are online, bases and events, and updates every few seconds.</span></p>
+          </div>
+          <aside class="card rmap-side">
+            <h3>Players</h3>
+            <ul id="rmap-players" class="rmap-list"></ul>
+            <h3>Happening now</h3>
+            <ul id="rmap-events" class="rmap-list"></ul>
+          </aside>
+        </div>
+        <div class="grid-2 rust-only rust-under-map">
+          <section id="rust-actions-card" class="card">
+            <h3>Time, weather and events</h3>
+            <div id="rust-action-buttons" class="act-groups"></div>
+            <form id="rust-msg-form" class="search"><input id="rust-msg" type="text" maxlength="200" placeholder="Message to everyone" autocomplete="off" /><button class="btn" type="submit">Send</button></form>
+          </section>
+          <section class="card form">
+            <h3>Start a new map</h3>
+            <p class="muted small">Players call this a wipe: the island, bases and items start over. Rust's big monthly update does it by itself. <span id="rust-world-now"></span></p>
+            <div class="chips" id="rust-world-kind"></div>
+            <div class="grid-2" id="rust-world-made">
+              <label>Map size (1500 to 6000) <input id="rust-world-size" type="number" min="1500" max="6000" step="50" /></label>
+              <label>Map seed (optional) <input id="rust-world-seed" type="text" inputmode="numeric" maxlength="10" placeholder="Random" autocomplete="off" /></label>
+            </div>
+            <label id="rust-world-linked" class="hidden">Link to the map <input id="rust-world-link" type="text" maxlength="500" placeholder="https://rustmaps.com/map/… or a direct link to a .map file" autocomplete="off" spellcheck="false" />
+              <span class="muted small">Friends download the file from the same link, so it has to stay online. Google Drive links do not work for this.</span></label>
+            <label class="checkbox"><input id="rust-world-blueprints" type="checkbox" /> Forget everyone's learned blueprints</label>
+            <div class="row wrap"><button id="rust-world-new" class="btn btn-danger" type="button">Start new map</button><button id="rust-world-plan" class="btn btn-ghost" type="button">Do it on a schedule…</button><span id="rust-world-note" class="muted small"></span></div>
+          </section>
+        </div>
         <div class="card zb-only">
           <div class="map-head">
             <h3>Map</h3>
@@ -424,6 +547,33 @@
         </div>
       </div>
 
+      <div id="tab-rules" class="tab-panel hidden rust-only">
+        <div class="card">
+          <h3>Presets</h3>
+          <p class="muted small">Press one to use it right away, also while people play. Then change anything below.</p>
+          <div id="rules-presets" class="preset-grid"></div>
+        </div>
+        <div class="grid-2">
+          <section class="card">
+            <h3>Speed</h3>
+            <div id="rules-rates-note" class="notice hidden"><p>Rust cannot change these by itself. Turn on plugins to use them; your friends install nothing.</p><button id="rules-turn-on" class="btn" type="button">Go to Plugins</button></div>
+            <div id="rules-rates"></div>
+            <h3>Day and night</h3>
+            <div id="rules-day"></div>
+          </section>
+          <section class="card">
+            <h3>Events</h3>
+            <p class="muted small">How often they happen by themselves. You can also start one from the Map tab.</p>
+            <div id="rules-events"></div>
+          </section>
+        </div>
+        <div class="card">
+          <div class="map-head"><h3>All rules</h3><span class="spacer"></span><input id="rules-search" type="search" placeholder="Search every setting, e.g. decay, bear, hunger" autocomplete="off" /></div>
+          <div id="rules-groups"></div>
+        </div>
+        <div id="rules-bar" class="save-bar hidden" role="status"><span id="rules-count" class="grow"></span><button id="rules-undo" class="btn btn-ghost" type="button">Undo</button><button id="rules-save" class="btn btn-primary" type="button">Save rules</button></div>
+      </div>
+
       <div id="tab-console" class="tab-panel hidden">
         <div class="row wrap console-tools"><input id="console-search" type="search" placeholder="Search console" aria-label="Search console" /><button id="copy-filtered-log" class="btn">Copy visible lines</button></div>
         <pre id="console" class="console"></pre>
@@ -448,10 +598,10 @@
           <h3>Backup contents and retention</h3>
           <label>Keep this many newest backups <input id="backup-retention" type="number" min="1" max="100" value="5" /></label>
           <label>Include only these paths (one per line; blank means all server files)
-            <textarea id="backup-include" rows="3" placeholder="world\nserver.properties"></textarea>
+            <textarea id="backup-include" rows="3" placeholder="world&#10;server.properties"></textarea>
           </label>
           <label>Exclude paths (one per line)
-            <textarea id="backup-exclude" rows="3" placeholder="logs\ncrash-reports"></textarea>
+            <textarea id="backup-exclude" rows="3" placeholder="logs&#10;crash-reports"></textarea>
           </label>
           <div class="row"><button class="btn btn-primary" type="submit">Save backup settings</button><span id="backup-settings-status" class="muted small"></span></div>
         </form>
@@ -462,7 +612,7 @@
             <div class="grid-2">
               <label>Task name <input id="task-name" type="text" maxlength="64" placeholder="Nightly backup" required /></label>
               <label>Action
-                <select id="task-type"><option value="backup">Create backup</option><option value="restart">Restart server</option><option value="start">Start server</option><option value="stop">Stop server</option><option value="command">Run command</option></select>
+                <select id="task-type"><option value="backup">Create backup</option><option value="restart">Restart server</option><option value="start">Start server</option><option value="stop">Stop server</option><option value="command">Run command</option><option value="new-map" class="rust-only">Start a new map</option></select>
               </label>
               <label>Time <input id="task-time" type="time" value="03:00" required /></label>
               <label>Repeat <select id="task-frequency"><option value="daily">Every day</option><option value="weekly">Every week</option></select></label>
@@ -514,7 +664,7 @@
           <section id="bedrock-card" class="card"><h3>Bedrock cross-play setup</h3><p class="muted small">Geyser and Floodgate let Bedrock Edition players join a Paper server. Install both plugins, then forward UDP port 19132 and follow Geyser's generated config.</p><div class="row wrap"><button id="bedrock-install" class="btn">Install Geyser + Floodgate</button><a href="https://geysermc.org/wiki/geyser/setup/" target="_blank" rel="noreferrer">Setup guide</a></div><div id="bedrock-status" class="muted small"></div></section>
           <section id="tool-share-card" class="card"><h3>Share server status and join steps</h3><p class="muted small">Run an optional live page that refreshes every 10 seconds on your PC or LAN. Remote friends need a router port-forward for port 27892. You can also export a themed HTML snapshot or copy join details.</p><label><input id="status-lan" type="checkbox" /> Let devices on my LAN view the live status page</label><div class="row wrap"><button id="live-status-start" class="btn">Start live page</button><button id="live-status-stop" class="btn btn-danger hidden">Stop live page</button><button id="live-status-open" class="btn hidden">Open live page</button><button id="live-status-copy" class="btn hidden">Copy live page address</button></div><div id="live-status-details" class="muted small"></div><div class="row wrap"><button id="share-status-page" class="btn btn-primary">Export status page</button><button id="copy-join-info" class="btn">Copy join instructions</button></div></section>
           <section id="notification-card" class="card"><h3>Notifications</h3><p class="muted small">Windows notifications for server state and attention events.</p><div class="check-grid"><label><input id="notify-start" type="checkbox" checked /> Started</label><label><input id="notify-stop" type="checkbox" checked /> Stopped</label><label><input id="notify-crash" type="checkbox" checked /> Crashed</label><label><input id="notify-attention" type="checkbox" checked /> Needs attention</label></div><button id="notify-save" class="btn">Save notifications</button></section>
-          <section id="command-card" class="card"><h3>Reusable command buttons</h3><p class="muted small">Save safe, commonly used server commands for one-click use while the server is online.</p><form id="quick-command-form" class="grid-2"><label>Button name<input id="quick-command-name" maxlength="32" placeholder="Save world" required /></label><label>Command<input id="quick-command-text" maxlength="256" placeholder="save-all" required /></label><button class="btn btn-primary" type="submit">Add command button</button></form><div id="quick-command-list" class="tool-list"></div></section>
+          <section id="command-card" class="card"><h3>Reusable command buttons</h3><p class="muted small">Save safe, commonly used server commands for one-click use while the server is online.</p><form id="quick-command-form" class="grid-2"><label>Button name<input id="quick-command-name" type="text" maxlength="32" placeholder="Save world" required /></label><label>Command<input id="quick-command-text" type="text" maxlength="256" placeholder="save-all" required /></label><button class="btn btn-primary" type="submit">Add command button</button></form><div id="quick-command-list" class="tool-list"></div></section>
           <section id="zb-actions-card" class="card zb-only">
             <h3>World actions</h3>
             <p class="muted small">Quick events and messages for everyone on the server. The server must be running.</p>
@@ -553,6 +703,34 @@
           </div>
           <p class="muted small">Zomboid has no server icon in its server list, so there is nothing to set for that. Changes apply on the next start.</p>
           <div class="row"><button class="btn btn-primary" type="submit">Save</button><span id="zb-saved" class="muted small"></span></div>
+        </form>
+        <form id="rust-settings-form" class="card form rust-only">
+          <h3>Server settings</h3>
+          <label>Server name <input id="rust-name" type="text" maxlength="64" /></label>
+          <label>Description <textarea id="rust-desc" rows="3" maxlength="1000"></textarea>
+            <span class="muted small">Friends see this and the banner in Rust while they join.</span></label>
+          <div class="grid-2">
+            <label>Max players <input id="rust-max" type="number" min="1" max="200" /></label>
+            <label>Game mode
+              <select id="rust-mode">
+                <option value="vanilla">Normal</option>
+                <option value="softcore">Softcore (easier)</option>
+                <option value="hardcore">Hardcore (tougher)</option>
+              </select></label>
+            <label>Banner picture (link) <input id="rust-banner" type="text" maxlength="300" placeholder="https://…/picture.png" autocomplete="off" spellcheck="false" />
+              <span class="muted small">A PNG or JPG of 1024 by 512.</span></label>
+            <label>Website or Discord (link) <input id="rust-url" type="text" maxlength="300" placeholder="https://…" autocomplete="off" spellcheck="false" /></label>
+          </div>
+          <label class="checkbox"><input id="rust-autorestart" type="checkbox" /> Restart automatically after a crash</label>
+          <h3>Connection</h3>
+          <div class="grid-2">
+            <label>Port <input id="rust-port" type="number" min="1024" max="65000" /></label>
+          </div>
+          <div class="stack">
+            <label class="checkbox"><input id="rust-openport" type="checkbox" /> Open the port on my router automatically</label>
+            <label class="checkbox"><input id="rust-listed" type="checkbox" /> List in Rust's public server browser</label>
+          </div>
+          <div class="row"><button class="btn btn-primary" type="submit">Save</button><span id="rust-saved" class="muted small"></span></div>
         </form>
         <div id="zb-options-card" class="card zb-only">
           <div class="map-head"><h3>All server options</h3><span class="spacer"></span><input id="zb-options-search" type="search" placeholder="Search options, e.g. safehouse, chat" autocomplete="off" /></div>
@@ -610,7 +788,7 @@
             <span id="settings-saved" class="muted small"></span>
           </div>
         </form>
-        <div class="card">
+        <div id="playit-card" class="card">
           <h3>Online address (playit.gg)</h3>
           <p class="muted small" id="playit-settings-text"></p>
           <button id="playit-unlink" class="btn">Disconnect playit.gg</button>
@@ -783,6 +961,10 @@
   </div>
 
   <div id="toast" class="toast hidden" role="status"></div>
+  <script src="rust.js"></script>
+  <script src="rust-map.js"></script>
+  <script src="rust-plugins.js"></script>
+  <script src="rust-rules.js"></script>
   <script src="app.js"></script>
   <script src="map.js"></script>
 </body>

@@ -12,7 +12,7 @@ If a CSS file disagrees with this document, the CSS wins and this file gets upda
 - **Readable first, style second.** Body text stays plain, high-contrast Barlow. Brackets, glow, uppercase and mono labels go on edges, headings and accents only.
 - **One main action per screen.** Each screen leads with a status card and one primary (filled) button. Everything else is outline or ghost.
 - **No console needed.** Every common action is a button or a right-click menu item. Errors say what to do next, in plain language.
-- **Every new screen works in all three themes and both games.** Use the tokens below, never raw hex in components. Minecraft-only UI must be hidden in the Zomboid section (`html[data-game="zomboid"]`), and Zomboid-only UI uses `.zb-only`.
+- **Every new screen works in all three themes and every game.** Use the tokens below, never raw hex in components. Minecraft-only UI must be hidden in the other sections (`html[data-game="zomboid"]`, `html[data-game="rust"]`). Zomboid-only UI uses `.zb-only`, and Rust-only UI uses `.rust-only`. Rust-only styles live in `rust.css`.
 
 ## Customization (App settings → Look)
 Each choice is a data attribute on `<html>`. `theme-boot.js` sets them before the first paint, so the wrong theme never flashes.
@@ -72,6 +72,12 @@ A rounded, calm dark-grey look in `styles.css`. It uses the same layout and comp
 - **Progress**: a thin flat bar, always paired with a named step ("Installing Java"), never a raw log.
 - **Join address**: big mono text in the accent colour inside an accent-bordered box. It is the most important thing on a running server's screen.
 - **Right-click menus, toasts and dropdowns** (`.ctx-menu`, `.toast`, `.suggest-list`): flat, with a 1px light border. Hover uses the accent-soft fill. Dropdowns are `position: fixed` so card clipping never cuts them off.
+
+- **Switches and chips** (`.switch`, `.chip`, `.segmented`): a switch for on/off of a whole feature, chips for one-press actions and small toggles (`.on` = accent outline and accent-soft fill), a segmented row for one choice out of a few.
+- **Save bar**: when a screen has many settings, changes wait in one bar at the bottom ("3 changes") with the only filled button. Presets and one-press actions apply at once instead.
+- **Checks** (`.advice`): a grey check mark is fine, an amber dot could be better, a red dot needs doing. Each line has a short title, one sentence with numbers, and at most one button.
+- **Live map** (`.rmap-*`): the map picture is darkened a little so names and markers stay readable. Players use their Steam picture in an accent ring; everything else is a small icon in one colour per kind. Every marker is also in the list beside the map.
+- **Invite page** (`src/games/rust/invite.js`): what friends see in their browser. One self-contained page, always dark, the map as the only picture, one Join button. No outside scripts, fonts or images.
 
 ## Do not
 - Copy another product's look or logo, or use a game's art in the app's branding.

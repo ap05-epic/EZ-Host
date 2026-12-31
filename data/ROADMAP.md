@@ -13,6 +13,9 @@ Phases run in order. Nothing in a later phase starts until the phase before it i
 - Start, stop, live console, basic settings
 - "How to join" tab: LAN addresses, exact versions players need, profile check, CurseForge `.zip` / `.mrpack` export
 
+- Project Zomboid servers (Build 42) with Workshop mods, players and a map
+- Rust servers: invite link, plugins, custom maps, live map, inventories, events, presets and every server option
+
 ## Phase 1: must-haves
 
 These come before any other feature.
@@ -111,7 +114,7 @@ Project Zomboid is supported (see README). Not available for Zomboid yet: a worl
 | Add or remove single mods from Modrinth | Hosts want to tweak a pack without rebuilding it. |
 | World import (from singleplayer saves) and export | People often want to continue a world they already started. |
 | Automatic app updates via GitHub Releases | Users get fixes without reinstalling. |
-| Join link for friends: a page with the address, required pack and import steps | One link to send instead of three instructions. |
+| Join link for friends (Rust has this already): a page with the address, required pack and import steps | One link to send instead of three instructions. |
 
 ## Phase 4: more sources and polish
 

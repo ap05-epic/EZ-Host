@@ -31,6 +31,9 @@ const paper = require('./paper');
 const AdmZip = require('adm-zip');
 const modsLib = require('./mods');
 const { ZomboidGame } = require('../games/zomboid');
+const { RustGame } = require('../games/rust');
+const { WebRcon } = require('../games/rust/web-rcon');
+const { busyPort, portMessage } = require('../games/rust/process');
 const { readIndex, describeDependencies } = require('./mrpack');
 
 const CONFIG_FILE = 'selfhost.json';
@@ -133,6 +136,7 @@ class ServerManager extends EventEmitter {
     this.shuttingDown = false;
     this.mapRenderer = new worldMap.MapRenderer();
     this.zomboid = new ZomboidGame(this);
+    this.rust = new RustGame(this);
     this.playit = new Playit(dataRoot);
     this.playit.on('status', (state) => this.emit('playit', state));
     this.playit.on('log', (line) => this.emit('playit-log', line));
@@ -207,9 +211,10 @@ class ServerManager extends EventEmitter {
         const found = output.match(/TPS from last\s+1m[^:]*:\s*([\d.]+)/i);
         if (found) this.lastTps.set(id, Number(found[1]));
       } catch {}
-    } else if (this.isRunning(id) && !this.isZomboid(id)) {
+    } else if (this.isRunning(id) && this.gameOf(id) === 'minecraft') {
       await this.sampleTick(id).catch(() => {});
     }
+    const rust = this.isRust(id);
     const pid = proc && proc.child && Number(proc.child.pid);
     let processMemoryMb = null;
     let cpuPercent = null;
@@ -265,10 +270,11 @@ class ServerManager extends EventEmitter {
       status: proc ? proc.status : 'stopped', playerCount: this.players(id).length,
       cpuPercent, memoryUsedMb: processMemoryMb, systemMemoryMb: Math.round(os.totalmem() / 1048576),
       systemMemoryUsedMb: Math.round((os.totalmem() - os.freemem()) / 1048576),
-      maxPlayers: Number(properties['max-players']) || 0,
+      maxPlayers: Number(rust ? config.rust.maxPlayers : properties['max-players']) || 0,
       diskBytes, diskWarningGb, diskWarning,
       diskScanLimited: visited >= 100000, tps: this.lastTps.get(id) ?? null,
       msPerTick: this.lastMspt ? this.lastMspt.get(id) ?? null : null,
+      fps: rust && this.isRunning(id) ? await this.rust.framerate(id) : null,
     };
   }
 
@@ -618,18 +624,28 @@ class ServerManager extends EventEmitter {
     return outFile;
   }
 
-  /** Addresses players can use to join. */
-  isZomboid(id) {
+  /** 'minecraft', 'zomboid' or 'rust'. */
+  gameOf(id) {
     try {
-      return this.readConfig(id).game === 'zomboid';
+      return this.readConfig(id).game || 'minecraft';
     } catch {
-      return false;
+      return 'minecraft';
     }
   }
 
+  isZomboid(id) {
+    return this.gameOf(id) === 'zomboid';
+  }
+
+  isRust(id) {
+    return this.gameOf(id) === 'rust';
+  }
+
+  /** Addresses players can use to join. */
   joinInfo(id) {
-    const props = this.isZomboid(id) ? {} : this.readProperties(id);
-    const port = this.isZomboid(id) ? Number(this.readConfig(id).port) : Number(props['server-port']) || 25565;
+    const minecraft = this.gameOf(id) === 'minecraft';
+    const props = minecraft ? this.readProperties(id) : {};
+    const port = minecraft ? Number(props['server-port']) || 25565 : Number(this.readConfig(id).port);
     const lan = [];
     for (const [name, addrs] of Object.entries(os.networkInterfaces())) {
       for (const a of addrs || []) {
@@ -654,6 +670,7 @@ class ServerManager extends EventEmitter {
   async start(id, { automatic = false } = {}) {
     const config = this.readConfig(id);
     if (config.game === 'zomboid') return this.startZomboid(id, { automatic });
+    if (config.game === 'rust') return this.startRust(id, { automatic });
     if (this.installing.has(id)) throw new Error('Server is still installing');
     if (!config.installed) throw new Error('Server is not installed');
     if (!config.eulaAccepted) throw new Error('Accept the Minecraft EULA before starting the server');
@@ -827,6 +844,7 @@ class ServerManager extends EventEmitter {
 
   /** What would make this server run smoother, with the current values. */
   async performanceAdvice(id) {
+    if (this.isRust(id)) return this.rust.advice(id);
     const config = this.readConfig(id);
     const props = this.readProperties(id);
     const modsDir = path.join(this.serverDir(id), 'mods');
@@ -863,6 +881,7 @@ class ServerManager extends EventEmitter {
 
   /** Apply the recommended settings from performanceAdvice. They take effect on the next start. */
   async applyPerformanceSettings(id) {
+    if (this.isRust(id)) return this.rust.calmDown(id);
     const advice = await this.performanceAdvice(id);
     const patch = {};
     for (const s of advice.settings) patch[s.key] = s.recommended;
@@ -959,6 +978,7 @@ class ServerManager extends EventEmitter {
   /** Every mod with its on/off state, plus known problems and what depends on what. */
   async modsOverview(id) {
     if (this.isZomboid(id)) return this.zomboid.modsOverview(id);
+    if (this.isRust(id)) return { loader: null, running: this.isRunning(id), mods: [] };
     const serverDir = this.serverDir(id);
     const mods = modsLib.listMods(serverDir);
     const config = this.readConfig(id);
@@ -1108,6 +1128,84 @@ class ServerManager extends EventEmitter {
     }
   }
 
+  /** Start a Rust server (same events and states as a Minecraft start). */
+  async startRust(id, { automatic = false } = {}) {
+    const config = this.readConfig(id);
+    if (this.installing.has(id)) throw new Error('Server is still installing');
+    if (!config.installed) throw new Error('Server is not installed');
+    const existing = this.processes.get(id);
+    if ((existing && existing.child) || this.startupStates.has(id)) throw new Error('Server is already running or starting');
+    if (!automatic) this.crashRetries.delete(id);
+    const startedAt = Date.now();
+    const startup = (phase, label, progress) => {
+      const value = { phase, label, startedAt, ...(this.startupStates.get(id)?.cancelRequested ? { cancelRequested: true } : {}), ...(progress ? { progress } : {}) };
+      this.startupStates.set(id, value);
+      this.emit('startup', id, value);
+    };
+    startup('prepare', 'Checking for Rust updates');
+    this.emit('status', id, 'starting');
+    try {
+      const log = (text) => this.emit('console', id, { text, stream: 'system' });
+      const proc = await this.rust.createProcess(id, {
+        log,
+        progress: (label, done, total) => startup('update', label, { done, total }),
+      });
+      if (this.startupStates.get(id)?.cancelRequested) throw new Error('Server start cancelled');
+      const taken = await busyPort(config.port);
+      if (taken) throw new Error(portMessage(taken));
+      this.lastFailure.delete(id);
+      proc.on('progress', (p) => {
+        if (!this.startupStates.has(id)) return;
+        startup('loading', p.failure ? p.failure.summary : p.stalled ? `${p.stage} (no output for 5 minutes; it may be stuck)` : p.stage, { done: p.percent, total: 100 });
+      });
+      proc.on('line', (text, stream) => this.emit('console', id, { text, stream }));
+      proc.on('status', (status) => {
+        if (status === 'running') {
+          if (proc.startupMs && !proc.newWorld) this.updateConfig(id, { lastStartMs: proc.startupMs }).catch(() => {});
+          this.startupStates.delete(id);
+          this.emit('startup', id, { phase: 'ready', label: 'Server is ready', startedAt });
+          clearTimeout(this.crashStableTimers.get(id));
+          const stableTimer = setTimeout(() => this.crashRetries.delete(id), 5 * 60 * 1000);
+          if (stableTimer.unref) stableTimer.unref();
+          this.crashStableTimers.set(id, stableTimer);
+        } else if (status !== 'starting') {
+          clearTimeout(this.crashStableTimers.get(id));
+          this.crashStableTimers.delete(id);
+          if (this.startupStates.has(id)) {
+            this.startupStates.delete(id);
+            this.emit('startup', id, status === 'stopping' ? { phase: 'stopping', label: 'Stopping server', startedAt } : { phase: 'failed', label: 'Server stopped before startup finished', startedAt });
+          }
+        }
+        this.emit('status', id, status);
+      });
+      proc.on('players', (players) => this.emit('players', id, players));
+      proc.on('exit', () => {
+        this.closeRcon(id);
+        if (this.shuttingDown) return;
+        // "restart" in the console stops the server; bring it back like the command promises.
+        if (proc.restartRequested && !proc.crashed) {
+          this.start(id).catch((err) => log(`Could not restart: ${err.message}`));
+          return;
+        }
+        if (!proc.crashed) return;
+        if (proc.failure) this.lastFailure.set(id, proc.failure);
+        const hopeless = proc.failure && ['port', 'memory'].includes(proc.failure.kind);
+        if (!hopeless && this.readConfig(id).autoRestart !== false) this.scheduleCrashRestart(id);
+      });
+      this.processes.set(id, proc);
+      startup('launch', 'Launching the Rust server');
+      proc.start();
+      this.rust.attach(id, proc, log);
+      return this.describe(id);
+    } catch (err) {
+      this.startupStates.delete(id);
+      this.emit('console', id, { text: `Could not start server: ${err.message}`, stream: 'system' });
+      this.emit('startup', id, { phase: 'failed', label: err.message, startedAt });
+      this.emit('status', id, 'stopped');
+      throw err;
+    }
+  }
+
   /** A Workshop mod changed: warn players, then restart so everyone gets the new version. */
   zomboidModsUpdated(id) {
     if (this.readConfig(id).modUpdateRestart === false) {
@@ -1213,6 +1311,8 @@ class ServerManager extends EventEmitter {
   /** Open (or re-point) the playit.gg tunnel for one server. Progress arrives as 'tunnel' events. */
   async startTunnel(id) {
     const config = this.readConfig(id);
+    // Steam turns Rust players away when they come through a relay; see games/rust/router.js.
+    if (config.game === 'rust') return null;
     const log = (line) => this.emit('console', id, { text: line, stream: 'system' });
     this.setTunnel(id, { state: 'starting', address: config.address || null, message: 'Getting your online address…' });
     try {
@@ -1280,7 +1380,7 @@ class ServerManager extends EventEmitter {
   // ---------- remote control (RCON) ----------
 
   /** Run a command on a running server and return its output. */
-  async rcon(id, command, retried = false) {
+  async rcon(id, command, retried = false, options = {}) {
     const proc = this.processes.get(id);
     if (!proc || !proc.child) throw new Error('Start the server first');
     if (proc.status !== 'running') throw new Error('Wait until the server has finished starting');
@@ -1288,6 +1388,8 @@ class ServerManager extends EventEmitter {
     if (!client) {
       if (this.isZomboid(id)) {
         client = new Rcon(this.zomboid.rconInfo(id));
+      } else if (this.isRust(id)) {
+        client = new WebRcon({ port: Number(this.readConfig(id).port) + 2, password: proc.secret });
       } else {
         const props = this.readProperties(id);
         if (props['enable-rcon'] !== 'true') throw new Error('Restart the server once so the app can control it');
@@ -1296,17 +1398,17 @@ class ServerManager extends EventEmitter {
       this.rcons.set(id, client);
     }
     try {
-      return await client.command(command);
+      return await client.command(command, options);
     } catch (err) {
       client.close();
       this.rcons.delete(id);
       // Minecraft 26.3 drops RCON connections that sit idle for a couple of
       // seconds; reconnect once and try again.
-      if (!retried && /closed|not connected|ECONNRESET|EPIPE/i.test(err.message)) return this.rcon(id, command, true);
-      // Zomboid opens RCON a few seconds after it reports that it started.
-      if (/ECONNREFUSED/.test(err.message) && (retried === false || typeof retried === 'number') && (Number(retried) || 0) < 5 && this.isZomboid(id)) {
+      if (!retried && /closed|not connected|ECONNRESET|EPIPE/i.test(err.message)) return this.rcon(id, command, true, options);
+      // Zomboid and Rust can take a few seconds to listen after they report that they started.
+      if (/ECONNREFUSED/.test(err.message) && (retried === false || typeof retried === 'number') && (Number(retried) || 0) < 5 && this.gameOf(id) !== 'minecraft') {
         await new Promise((r) => setTimeout(r, 2000));
-        return this.rcon(id, command, (Number(retried) || 0) + 1);
+        return this.rcon(id, command, (Number(retried) || 0) + 1, options);
       }
       throw err;
     }
@@ -1316,6 +1418,7 @@ class ServerManager extends EventEmitter {
   async syncOnlinePlayers(id) {
     if (!this.isRunning(id)) return this.players(id);
     if (this.isZomboid(id)) return this.zomboid.syncOnline(id);
+    if (this.isRust(id)) return this.rust.syncOnline(id);
     const out = await this.rcon(id, 'list');
     const m = out.match(/online:\s*(.*)$/s);
     const names = m && m[1].trim() ? m[1].split(',').map((n) => n.trim()).filter((n) => /^\w{3,16}$/.test(n)) : [];
@@ -1427,6 +1530,7 @@ class ServerManager extends EventEmitter {
 
   whitelistStatus(id) {
     if (this.isZomboid(id)) return this.zomboid.whitelistStatus(id);
+    if (this.isRust(id)) return this.rust.whitelistStatus(id);
     const props = this.readProperties(id);
     const listed = new Set(this.readWhitelist(id).map((p) => p.name.toLowerCase()));
     const dismissed = new Set((this.readConfig(id).dismissedJoiners || []).map((n) => n.toLowerCase()));
@@ -1454,6 +1558,11 @@ class ServerManager extends EventEmitter {
 
   /** Hide someone from "Trying to join" without adding them. */
   async denyJoiner(id, name) {
+    if (this.isRust(id)) {
+      this.rust.denyJoiner(id, name);
+      this.emit('whitelist', id, this.whitelistStatus(id));
+      return;
+    }
     const config = this.readConfig(id);
     const dismissed = new Set(config.dismissedJoiners || []);
     dismissed.add(name);
@@ -1481,6 +1590,11 @@ class ServerManager extends EventEmitter {
       this.emit('whitelist', id, this.whitelistStatus(id));
       return result;
     }
+    if (this.isRust(id)) {
+      const result = await this.rust.whitelistAdd(id, name);
+      this.emit('whitelist', id, this.whitelistStatus(id));
+      return result;
+    }
     if (this.isRunning(id)) {
       const out = await this.rcon(id, `whitelist add ${name}`);
       if (/does not exist|Unknown/i.test(out)) throw new Error(`No Minecraft account is called "${name}"`);
@@ -1501,6 +1615,11 @@ class ServerManager extends EventEmitter {
       this.emit('whitelist', id, this.whitelistStatus(id));
       return;
     }
+    if (this.isRust(id)) {
+      await this.rust.whitelistRemove(id, name);
+      this.emit('whitelist', id, this.whitelistStatus(id));
+      return;
+    }
     if (this.isRunning(id)) await this.rcon(id, `whitelist remove ${name}`);
     else {
       const list = this.readWhitelist(id).filter((p) => p.name.toLowerCase() !== String(name).toLowerCase());
@@ -1512,6 +1631,11 @@ class ServerManager extends EventEmitter {
   async setWhitelistEnabled(id, enabled) {
     if (this.isZomboid(id)) {
       await this.zomboid.setWhitelistEnabled(id, enabled);
+      this.emit('whitelist', id, this.whitelistStatus(id));
+      return;
+    }
+    if (this.isRust(id)) {
+      await this.rust.setWhitelistEnabled(id, enabled);
       this.emit('whitelist', id, this.whitelistStatus(id));
       return;
     }
@@ -1573,6 +1697,10 @@ class ServerManager extends EventEmitter {
       await this.syncOnlinePlayers(id).catch(() => {});
       return this.zomboid.listPlayers(id);
     }
+    if (this.isRust(id)) {
+      await this.syncOnlinePlayers(id).catch(() => {});
+      return this.rust.listPlayers(id);
+    }
     await this.syncOnlinePlayers(id).catch(() => {});
     const list = this.listPlayersOf(id);
     await Promise.all(
@@ -1611,6 +1739,11 @@ class ServerManager extends EventEmitter {
       if (!p) throw new Error('Player not found');
       return { ...p, zomboid: true };
     }
+    if (this.isRust(id)) {
+      const p = this.rust.listPlayers(id).find((x) => x.uuid === uuid);
+      if (!p) throw new Error('Player not found');
+      return p;
+    }
     await this.syncOnlinePlayers(id).catch(() => {});
     const player = this.findPlayer(id, uuid);
     if (player.online && this.isRunning(id)) {
@@ -1629,6 +1762,7 @@ class ServerManager extends EventEmitter {
    */
   async playerAction(id, uuid, action, args = {}) {
     if (this.isZomboid(id)) return this.zomboid.playerAction(id, String(uuid).replace(/^zomboid:/, ''), action, args);
+    if (this.isRust(id)) return this.rust.playerAction(id, uuid, action, args);
     await this.syncOnlinePlayers(id).catch(() => {});
     const player = this.findPlayer(id, uuid);
     const running = this.isRunning(id);
@@ -2081,9 +2215,10 @@ class ServerManager extends EventEmitter {
   async createBackup(id, reason = 'Manual restore point') {
     if (this.isRunning(id)) {
       // Zomboid saves with "save" and takes a few seconds to write the world.
-      const zomboid = this.readConfig(id).game === 'zomboid';
-      await this.rcon(id, zomboid ? 'save' : 'save-all flush');
-      await new Promise((resolve) => setTimeout(resolve, zomboid ? 5000 : 1000));
+      // Rust's "server.save" only answers once everything is on disk.
+      const game = this.gameOf(id);
+      await this.rcon(id, { zomboid: 'save', rust: 'server.save' }[game] || 'save-all flush');
+      await new Promise((resolve) => setTimeout(resolve, game === 'zomboid' ? 5000 : 1000));
     }
     const saved = await backupLib.createBackup(this.serverDir(id), { reason, settings: this.backupSettings(id) });
     await backupLib.pruneBackups(this.serverDir(id), this.backupSettings(id).retention);
@@ -2096,6 +2231,7 @@ class ServerManager extends EventEmitter {
     if (this.processes.get(id) && this.processes.get(id).child) throw new Error('Stop the server before restoring a backup');
     const beforeRestore = () => this.createBackup(id, 'Before restoring another backup');
     await backupLib.restoreBackup(this.serverDir(id), backupId, { beforeRestore });
+    if (this.isRust(id)) await this.rust.afterRestore(id);
     await this.audit(id, 'Restored backup', { backupId });
     this.emit('backup', id, { action: 'restored', backupId });
     this.emit('changed');
@@ -2110,7 +2246,7 @@ class ServerManager extends EventEmitter {
     if (!Array.isArray(input) || input.length > 50) throw new Error('You can save up to 50 scheduled tasks');
     const ids = new Set(input.map((task) => task.id).filter((value) => typeof value === 'string' && /^[a-z0-9-]{1,80}$/.test(value)));
     const tasks = input.map((task) => {
-      const type = ['backup', 'restart', 'start', 'stop', 'command'].includes(task.type) ? task.type : null;
+      const type = ['backup', 'restart', 'start', 'stop', 'command', ...(this.isRust(id) ? ['new-map'] : [])].includes(task.type) ? task.type : null;
       if (!type) throw new Error('Choose a supported scheduled action');
       const name = String(task.name || '').trim().slice(0, 64);
       if (!name) throw new Error('Every scheduled task needs a name');
@@ -2172,11 +2308,11 @@ class ServerManager extends EventEmitter {
       else if (task.type === 'start') await this.start(id);
       else if (task.type === 'stop') await this.stop(id);
       else if (task.type === 'command') this.sendCommand(id, task.command);
-      else if (task.type === 'restart') {
+      else if (task.type === 'restart' || task.type === 'new-map') {
         const wasRunning = this.isRunning(id);
         if (wasRunning && task.warningMinutes && !this.shuttingDown) {
-          const warning = `Server restart in ${task.warningMinutes} minute(s).`;
-          if (this.readConfig(id).game === 'zomboid') await this.rcon(id, `servermsg "${warning}"`).catch(() => {});
+          const warning = task.type === 'new-map' ? `A new map starts in ${task.warningMinutes} minute(s).` : `Server restart in ${task.warningMinutes} minute(s).`;
+          if (this.isZomboid(id)) await this.rcon(id, `servermsg "${warning}"`).catch(() => {});
           else this.sendCommand(id, `say ${warning}`);
           const warningKey = `${id}:${task.id}`;
           await new Promise((resolve) => {
@@ -2185,8 +2321,11 @@ class ServerManager extends EventEmitter {
           });
         }
         if (this.shuttingDown) throw new Error('The app is shutting down');
-        if (this.isRunning(id)) await this.stop(id);
-        if (wasRunning) await this.start(id);
+        if (task.type === 'new-map') await this.rust.scheduledNewWorld(id);
+        else {
+          if (this.isRunning(id)) await this.stop(id);
+          if (wasRunning) await this.start(id);
+        }
       }
       const tasks = this.listTasks(id).map((saved) => saved.id === task.id ? { ...saved, lastRunAt: new Date().toISOString() } : saved);
       await this.updateConfig(id, { tasks });
@@ -2229,6 +2368,7 @@ class ServerManager extends EventEmitter {
     for (const timer of this.crashStableTimers.values()) clearTimeout(timer);
     this.crashStableTimers.clear();
     await Promise.all([...this.processes.values()].map((p) => p.stop()));
+    await this.rust.stopAll();
     await this.playit.stop();
   }
 

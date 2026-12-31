@@ -6,7 +6,7 @@ body:
     id: game
     attributes:
       label: Which game is it about?
-      options: [Minecraft, Project Zomboid, Both, Something else]
+      options: [Minecraft, Project Zomboid, Rust, More than one, Something else]
     validations:
       required: true
   - type: textarea

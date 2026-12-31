@@ -1,14 +1,17 @@
 {
   "name": "ez-host",
   "version": "0.2.2",
-  "description": "EZ Host: host Minecraft and Project Zomboid servers on your own PC so friends can join from anywhere.",
+  "description": "EZ Host: host Minecraft, Project Zomboid and Rust servers on your own PC so friends can join from anywhere.",
   "main": "src/main/main.js",
   "private": true,
   "scripts": {
     "start": "electron .",
     "dist": "electron-builder --win nsis",
+    "test": "node --test \"test/*.test.js\"",
     "make-icon": "electron scripts/make-icon.js",
     "test:engine": "node scripts/engine-smoke.js",
+    "test:rust": "node scripts/rust-smoke.js",
+    "test:rust-plugins": "node scripts/rust-plugins-smoke.js",
     "make-installer-art": "electron scripts/make-installer-art.js"
   },
   "author": "Ish-2601",

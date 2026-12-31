@@ -13,7 +13,7 @@ body:
     id: game
     attributes:
       label: Game
-      options: [Minecraft, Project Zomboid, Both, Not game related]
+      options: [Minecraft, Project Zomboid, Rust, More than one, Not game related]
     validations:
       required: true
   - type: textarea
