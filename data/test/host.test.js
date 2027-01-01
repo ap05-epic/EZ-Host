@@ -224,7 +224,7 @@ test('an empty Rust server on a shared computer runs slowly, and at full speed w
   const sent = [];
   const game = Object.assign(Object.create(RustGame.prototype), {
     m: { remote: true, isRunning: () => true, players: () => online, rcon: async (_id, command) => sent.push(command) },
-    serverCfg: () => path.join(dir, 'server.cfg'),
+    building: new Set(), hurried: new Set(), serverCfg: () => path.join(dir, 'server.cfg'),
   });
   await game.pace('a');
   online = ['Sam'];

@@ -39,7 +39,7 @@ The release also has an **`EZ-Host-portable-<version>.zip`**. Unzip it anywhere 
 2. Click **+ New server** and choose what to play:
    - **Minecraft:** a CurseForge, Modrinth App or Prism profile you already play (the server matches your game), any Modrinth modpack, a `.mrpack` file, or plain Minecraft.
    - **Project Zomboid:** a brand-new world with one of the game's presets, a copy of a server you host in-game, and your Steam Workshop collections.
-   - **Rust:** a style of play (for example "Two friends": twice the scientists, a fuller island, faster gathering and short nights), a map size, and who is the admin. The first start builds the map, which takes a few minutes.
+   - **Rust:** a style of play (for example "Two friends": twice the scientists, a fuller island, faster gathering and short nights), a map size, and who is the admin. The first start builds the map, which takes a few minutes. Scientists arrive at the landmarks a few minutes after that.
 3. Press **Start server**.
 4. **Minecraft and Zomboid:** click **Connect playit.gg** once (free) to get an online address. Send it to your friends and they join from anywhere. **Rust:** click **Copy link** and send it. Your friends open the page, press **Join with Steam**, and they're in (see [Rust and your router](#rust-and-your-router)).
 

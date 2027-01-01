@@ -93,7 +93,7 @@ namespace Oxide.Plugins
             ready = true;
             Apply(1f);
             timer.Every(5f, KeepDayLength);
-            timer.Every(20f, () => SetCrews(false));
+            timer.Every(20f, SetCrews);
             Puts("EZ Host is connected to this server");
         }
 
@@ -105,7 +105,7 @@ namespace Oxide.Plugins
             settings.SmeltSpeed = 1f;
             SetOvens();
             settings.Scientists = 1f;
-            SetCrews(false);
+            SetCrews();
             if (TOD_Sky.Instance != null && normalDayLength > 0f) TOD_Sky.Instance.Components.Time.DayLengthInMinutes = normalDayLength;
         }
 
@@ -127,7 +127,7 @@ namespace Oxide.Plugins
                 def.stackable = (int)Math.Max(1, Math.Min(int.MaxValue / 2, Math.Round((double)size * stack)));
             }
             SetOvens();
-            SetCrews(true);
+            SetCrews();
             KeepDayLength();
             if (!Mathf.Approximately(Rate(settings.Loot), lootBefore)) ServerMgr.Instance.StartCoroutine(RefillLoot());
         }
@@ -246,6 +246,8 @@ namespace Oxide.Plugins
             public int TickMin;
             public int TickMax;
             public float Rate = 1f;
+            public bool Waiting; // has room for more since the rate changed
+            public bool Seen; // somebody was here since the server started
         }
 
         readonly Dictionary<SpawnGroup, Crew> crews = new Dictionary<SpawnGroup, Crew>();
@@ -260,7 +262,7 @@ namespace Oxide.Plugins
         }
 
         // Scientists come from fixed places. Guards and shopkeepers in the safe zones are left alone.
-        void SetCrew(SpawnGroup group, bool fill)
+        void SetCrew(SpawnGroup group)
         {
             if (group == null || others.Contains(group)) return;
             Crew crew;
@@ -277,29 +279,50 @@ namespace Oxide.Plugins
             var rate = Mathf.Min(Rate(settings.Scientists), 5f);
             if (!Mathf.Approximately(rate, crew.Rate))
             {
+                crew.Waiting = rate > crew.Rate;
                 crew.Rate = rate;
                 group.maxPopulation = Mathf.CeilToInt(crew.Most * rate);
                 group.numToSpawnPerTickMin = Mathf.CeilToInt(crew.TickMin * rate);
                 group.numToSpawnPerTickMax = Mathf.CeilToInt(crew.TickMax * rate);
             }
-            // Places that are still empty fill by themselves; the others would wait for their next turn.
-            if (fill && group.currentPopulation > 0 && group.currentPopulation < group.maxPopulation) group.Fill();
+            // The extra ones come as soon as somebody is there, not at the place's next turn, which can take
+            // half an hour. A place that is still empty is left to Rust: right after a start all of them are.
+            if (group.currentPopulation > 0) crew.Seen = true;
+            else if (!crew.Seen && World.LoadedFromSave && !group.temporary && !group.WantsTimedSpawn() && PathsReady())
+            {
+                // Rust only fills these landmarks on a brand new island. After a restart they stay empty
+                // until the landmark resets, so give them their people back, once.
+                crew.Seen = true;
+                crew.Waiting = false;
+                group.Fill();
+                return;
+            }
+            if (!crew.Waiting || group.currentPopulation == 0) return;
+            crew.Waiting = false;
+            if (group.currentPopulation < group.maxPopulation) group.Fill();
         }
 
-        void SetCrews(bool fill)
+        // Nobody can be put on land before the server knows where they can walk.
+        static bool PathsReady()
+        {
+            var paths = Rust.Ai.Gen2.Nav.RustNavigation.Instance;
+            return ConVar.AI.move && paths != null && paths.IsDefaultNavmeshBuilt();
+        }
+
+        void SetCrews()
         {
             var handler = SingletonComponent<SpawnHandler>.Instance;
             if (handler == null) return;
             // Ships and junk piles come and go, and take their places with them.
             foreach (var gone in crews.Keys.Where(g => g == null).ToArray()) crews.Remove(gone);
             others.RemoveWhere(g => g == null);
-            foreach (var group in handler.SpawnGroups.OfType<SpawnGroup>().ToArray()) SetCrew(group, fill);
+            foreach (var group in handler.SpawnGroups.OfType<SpawnGroup>().ToArray()) SetCrew(group);
         }
 
         void SetCrewsOn(BaseEntity place)
         {
             if (!ready || Mathf.Approximately(Rate(settings.Scientists), 1f)) return;
-            foreach (var group in place.GetComponentsInChildren<SpawnGroup>(true)) SetCrew(group, false);
+            foreach (var group in place.GetComponentsInChildren<SpawnGroup>(true)) SetCrew(group);
         }
 
         void OnEntitySpawned(JunkPile pile) { SetCrewsOn(pile); }
@@ -377,7 +400,7 @@ namespace Oxide.Plugins
         [ConsoleCommand("ezhost.state")]
         void StateCommand(ConsoleSystem.Arg arg)
         {
-            Answer(arg, input => new { version = Version.ToString(), ready, world = (int)World.Size, seed = (long)World.Seed, settings = new { settings.FriendsOnly, friends = friends.Count }, scientists = crews.Keys.Where(g => g != null).Sum(g => g.currentPopulation), places = crews.Count });
+            Answer(arg, input => new { version = Version.ToString(), ready, world = (int)World.Size, seed = (long)World.Seed, settings = new { settings.FriendsOnly, friends = friends.Count }, scientists = crews.Keys.Where(g => g != null).Sum(g => g.currentPopulation), places = crews.Count, paths = PathsReady() });
         }
 
         [ConsoleCommand("ezhost.reload")]

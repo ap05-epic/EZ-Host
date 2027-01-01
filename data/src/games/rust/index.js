@@ -97,6 +97,12 @@ function explainRejection(reason) {
   return null;
 }
 
+/** How much of the island's paths is ready, 0 to 1, from Rust's own report. Null when it says nothing about it. */
+function pathsBuilt(report) {
+  const m = /^default\s.*\btiles\s+(\d+)\/(\d+)/m.exec(String(report || ''));
+  return m && Number(m[2]) > 0 ? Number(m[1]) / Number(m[2]) : null;
+}
+
 class RustGame {
   constructor(manager) {
     this.m = manager;
@@ -105,6 +111,8 @@ class RustGame {
     this.updating = null;
     this.connections = new Map();
     this.timers = new Map();
+    this.building = new Set(); // new islands whose paths are not finished yet
+    this.hurried = new Set(); // servers that were told to hurry with them
     this.refused = new Map(); // id -> Map(steamId -> { steamId, name, at })
     this.links = new Map(); // id -> { ok, problem } while a server with plugins runs
     this.pages = new Map(); // id -> InviteServer
@@ -346,6 +354,8 @@ class RustGame {
       '+server.worldsize', String(worldSize),
       '+server.seed', String(seed),
       ...(customMap ? ['+server.levelurl', customMap.url] : []),
+      // For the paths of a new island. Rust's own 4 stays where somebody may be playing on the same computer.
+      ...(this.m.remote ? ['+rustnav.numthreads', String(Math.min(8, Math.max(2, Math.floor(os.cpus().length / 2))))] : []),
       '+server.maxplayers', String(maxPlayers),
       // Commands are only taken from this PC, with a password made for this run.
       '+rcon.web', '1',
@@ -462,7 +472,39 @@ class RustGame {
     if (!this.map.saved(id)) await this.map.draw(id).catch((err) => log(`Map picture: ${err.message}`));
     await this.pace(id);
     proc.on('players', () => this.pace(id).catch(() => {}));
+    await this.buildPaths(id, proc, log);
     await this.freeBuildMemory(id, proc, log);
+  }
+
+  /**
+   * On a new island Rust first works out where its characters can walk. Until
+   * that is done there is nobody at any landmark on land: no scientists, no
+   * guards. It does a little per round, so the slow pace of an empty server
+   * holds it up (a 4500 island: 11 minutes instead of 7, on 4 cores). This
+   * lets it work at full speed, and reports on it.
+   */
+  async buildPaths(id, proc, log, { every = 5000, longest = 60 * 60000 } = {}) {
+    const look = async () => pathsBuilt(await this.m.rcon(id, 'rustnav.navmeshstats').catch(() => ''));
+    const here = () => this.m.processes.get(id) === proc && this.m.isRunning(id);
+    let part = await look();
+    if (part === null || part >= 1) return;
+    const started = Date.now();
+    let told = 0;
+    log('Working out where scientists and guards can walk on this new island. They come to the landmarks when that is done. You can play already.');
+    this.building.add(id);
+    try {
+      await this.pace(id); // and again whenever somebody comes or goes
+      while (here() && part !== null && part < 1 && Date.now() - started < longest) {
+        await new Promise((resolve) => setTimeout(resolve, every));
+        part = await look();
+        const quarter = Math.floor((part || 0) * 4);
+        if (quarter > told && quarter < 4) { told = quarter; log(`Paths for scientists and guards: ${quarter * 25} % done.`); }
+      }
+    } finally {
+      this.building.delete(id);
+      if (here()) await this.pace(id).catch(() => {});
+    }
+    if (here() && part >= 1) log('The paths are done. Scientists and guards are on their way to the landmarks.');
   }
 
   /**
@@ -483,9 +525,17 @@ class RustGame {
    * someone connects, long before they are in.
    */
   async pace(id) {
-    if (!this.m.remote || !this.m.isRunning(id)) return;
+    if (!this.m.isRunning(id)) return;
+    const building = this.building.has(id);
+    const empty = !this.m.players(id).length;
+    // Milliseconds per round for the paths. Rust's own 1 is meant for a server full of people.
+    if (building || this.hurried.has(id)) {
+      await this.m.rcon(id, `rustnav.collectbudgetms ${!building ? 1 : empty ? 10 : 3}`);
+      if (building) this.hurried.add(id); else this.hurried.delete(id);
+    }
+    if (!this.m.remote) return;
     const full = Number(cfg.readServerCfg(this.serverCfg(id))['fps.limit']) || NORMAL_FPS;
-    await this.m.rcon(id, `fps.limit ${this.resting(id) ? Math.min(QUIET_FPS, full) : full}`);
+    await this.m.rcon(id, `fps.limit ${!empty ? full : building ? NORMAL_FPS : Math.min(QUIET_FPS, full)}`);
   }
 
   /** True while the server is slowed down because nobody is there. */
@@ -1307,4 +1357,4 @@ class RustGame {
   }
 }
 
-module.exports = { RustGame, APP_ID, MAP, GAME_MODES, memoryForMap, explainRejection };
+module.exports = { RustGame, pathsBuilt, APP_ID, MAP, GAME_MODES, memoryForMap, explainRejection };

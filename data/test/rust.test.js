@@ -11,7 +11,7 @@ const router = require('../src/games/rust/router');
 const steam = require('../src/games/rust/steam');
 const { RustConnection, blockedBy } = require('../src/games/rust/connection');
 const { RustProcess, busyPort, JOINED, LEFT, REJECTED, PHONE_PROBLEM } = require('../src/games/rust/process');
-const { RustGame, memoryForMap, explainRejection } = require('../src/games/rust');
+const { RustGame, pathsBuilt, memoryForMap, explainRejection } = require('../src/games/rust');
 const options = require('../src/games/rust/options');
 const map = require('../src/games/rust/map');
 const { PICKS, readHeader, isPlugin } = require('../src/games/rust/plugins');
@@ -179,6 +179,39 @@ test('the phone app gets its own TCP port, and a router that says no does not st
   } finally {
     strict.close();
   }
+});
+
+test('a new island finishes its paths at full speed, then the empty server goes quiet', async () => {
+  const report = (done) => `=== RustNav navmeshes (49) ===\ndefault                                  worker        0.0ms  tiles ${done}/178084 first full build building\noilrig_2.prefab worker 0.0ms  tiles    196/196    first full build 46.5s`;
+  assert.strictEqual(pathsBuilt(report(89042)), 0.5);
+  assert.strictEqual(pathsBuilt('Command not found'), null);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ezhost-paths-'));
+  const sent = [];
+  const lines = [];
+  const proc = {};
+  const parts = [20000, 60000, 100000, 178084];
+  let players = [];
+  const rcon = async (_id, line) => {
+    if (line !== 'rustnav.navmeshstats') { sent.push(line); return ''; }
+    return report(parts.length > 1 ? parts.shift() : parts[0]);
+  };
+  const game = Object.assign(Object.create(RustGame.prototype), {
+    building: new Set(), hurried: new Set(), serverCfg: () => path.join(dir, 'server.cfg'),
+    m: { remote: true, processes: new Map([['a', proc]]), isRunning: () => true, players: () => players, rcon },
+  });
+  fs.writeFileSync(path.join(dir, 'server.cfg'), 'fps.limit "60"\n');
+  await game.buildPaths('a', proc, (line) => lines.push(line), { every: 1 });
+  assert.deepStrictEqual(sent, ['rustnav.collectbudgetms 10', 'fps.limit 240', 'rustnav.collectbudgetms 1', 'fps.limit 15']);
+  assert.strictEqual(lines.length, 4);
+  // An island that was finished before is left alone.
+  sent.length = 0;
+  await game.buildPaths('a', proc, () => assert.fail('nothing to report'), { every: 1 });
+  assert.deepStrictEqual(sent, []);
+  // Somebody is on already: their game goes first.
+  players = [{}];
+  parts.splice(0, parts.length, 20000, 178084);
+  await game.buildPaths('a', proc, () => {}, { every: 1 });
+  assert.deepStrictEqual(sent, ['rustnav.collectbudgetms 3', 'fps.limit 60', 'rustnav.collectbudgetms 1', 'fps.limit 60']);
 });
 
 test('the phone app is only called ready once the game says so', async () => {
