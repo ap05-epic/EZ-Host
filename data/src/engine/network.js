@@ -49,6 +49,16 @@ function lanAddresses() {
   return out.sort((a, b) => (b.address === outgoing) - (a.address === outgoing));
 }
 
+/** This computer's address on its owner's Tailscale network, or null. Only people they let in can reach it. */
+function tailscaleAddress(interfaces = os.networkInterfaces()) {
+  for (const [adapter, addresses] of Object.entries(interfaces)) {
+    if (!/^tailscale/i.test(adapter)) continue;
+    const found = (addresses || []).find((a) => a.family === 'IPv4');
+    if (found) return found.address;
+  }
+  return null;
+}
+
 const number = (ip) => octets(ip).reduce((n, part) => n * 256 + part, 0);
 
 /** Whether `ip` is another device on the same home network as this computer. */
@@ -60,4 +70,4 @@ function isNeighbour(ip, addresses = lanAddresses()) {
   });
 }
 
-module.exports = { lanAddresses, findOutgoingAddress, isNeighbour, isPrivate, isIPv4 };
+module.exports = { lanAddresses, tailscaleAddress, findOutgoingAddress, isNeighbour, isPrivate, isIPv4 };

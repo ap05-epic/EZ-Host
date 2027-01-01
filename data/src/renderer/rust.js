@@ -70,6 +70,7 @@ async function openRustNew() {
   $('rustnew-max').value = 10;
   $('rustnew-size').value = 2500;
   $('rustnew-plugins').checked = true;
+  $('rustnew-port').checked = !REMOTE;
   renderRustNew();
   const [accounts, presets] = await Promise.all([attempt(() => api.rustHostAccounts()), attempt(() => api.rustPresets())]);
   if (!state.rustNew) return;
@@ -244,7 +245,7 @@ function renderRustOnline() {
   const box = $('online-box');
   renderRustInvite(info);
   if (!info || !info.connection) {
-    fill(box, el('p', { class: 'muted' }, 'Start the server to get the link your friends use to join.'), renderRustFirewall(info));
+    fill(box, el('p', { class: 'muted' }, 'Start the server to see how your friends can join.'), renderRustFirewall(info));
     renderRustSteps(null, Boolean(info && info.invite && info.invite.enabled));
     return;
   }
@@ -268,9 +269,18 @@ function renderRustOnline() {
           el('div', { class: 'row wrap' }, again,
             c.state === 'shared' ? el('button', { class: 'btn btn-ghost', type: 'button', onclick: () => attempt(() => api.openExternal('https://www.zerotier.com/download/')) }, 'Open the ZeroTier website') : null)),
     good && useLink && !invite.reachable ? el('p', { class: 'muted small' }, `Your router did not open the invite page (TCP ${info.port}). If the link does not open for a friend, send them the line for the F1 console instead.`) : null,
+    info.tailscale ? rustTailscale(info.tailscale) : null,
     renderRustFirewall(info),
     unsure || !info.openPort ? rustPortSteps(info) : null);
   renderRustSteps(good || unsure ? command : null, useLink);
+}
+
+/** The way in that needs no open port at all. */
+function rustTailscale(address) {
+  const command = `client.connect ${address}`;
+  return el('div', {},
+    el('div', { class: 'address' }, el('span', { class: 'who' }, 'Over Tailscale, press F1 and paste'), el('code', {}, command), copyButton(command)),
+    el('p', { class: 'muted small' }, `Works for you, and for friends you share ${REMOTE ? PLACE : 'this PC'} with in Tailscale. Your router stays closed.`));
 }
 
 /** The Invite link card on the Friends' setup tab. */

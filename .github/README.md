@@ -110,11 +110,11 @@ You need a 64-bit Intel or AMD computer with Ubuntu, Debian or a relative, and S
 
 All three games work the same way as on Windows, and servers that were running start again after the computer restarts. What makes no sense without a screen is left out (opening folders, SFTP, the Windows firewall, the live status page). Rust runs slowly while nobody is online, which takes less than half the processor time, and a server isn't started when it doesn't fit in the memory that is free.
 
-**What it opens.** Nothing, by itself. The control page only listens on that computer, and the app reaches it through SSH. To use it from a browser or phone on a private network, set `EZHOST_LISTEN=tailscale` in `/etc/ez-host.conf`, choose a password with `sudo ez-host password`, and restart it with `sudo systemctl restart ez-host`. Don't forward the control page's port (27800) on your router.
+**What it opens.** Nothing, by itself: it also leaves your router alone unless you tick "Open the port on my router automatically". The control page only listens on that computer, and the app reaches it through SSH. To use it from a browser or phone on a private network, set `EZHOST_LISTEN=tailscale` in `/etc/ez-host.conf`, choose a password with `sudo ez-host password`, and restart it with `sudo systemctl restart ez-host`. Don't forward the control page's port (27800) on your router.
 
 **What it can touch.** It runs as its own user `ezhost`, without any administrator rights, and can only write to `/var/lib/ez-host`. Home folders and the drives under `/mnt`, `/media` and `/srv` are hidden from it, so a bad mod or plugin can't read your files. It may use at most 60 % of the memory, and other programs go first when the computer is busy. Like any program, a mod can still use the network.
 
-**How friends join.** Minecraft and Zomboid work through playit.gg, without touching the router. For Rust, forward its UDP port (28015 for the first server) to that computer, or let the friend join over a private network such as [Tailscale](https://tailscale.com/kb/1084/sharing). The invite page is off at first, because it needs the same port for TCP as well.
+**How friends join.** Minecraft and Zomboid work through playit.gg, without touching the router. For Rust, forward its UDP port (28015 for the first server) to that computer, or share that computer with your friend in [Tailscale](https://tailscale.com/kb/1084/sharing), which needs no open port. The server page shows the line to paste for both. The invite page is off at first, because it needs the same port for TCP as well.
 
 A friend can help run things: make a co-host account on the **Tools** tab and tick what they may do.
 

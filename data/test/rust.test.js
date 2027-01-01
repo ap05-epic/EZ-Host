@@ -170,6 +170,21 @@ test('routers that only keep permanent entries still work', async () => {
   }
 });
 
+test('a router is left alone when its owner did not ask for the port', async () => {
+  const home = await fakeRouter({});
+  try {
+    const c = connection(home);
+    c.auto = false;
+    const state = await c.start();
+    assert.strictEqual(state.state, 'manual');
+    assert.match(state.message, /leaves your router alone/);
+    assert.strictEqual(home.mappings.size, 0);
+    await c.stop();
+  } finally {
+    home.close();
+  }
+});
+
 test('every reason friends cannot connect is named', async () => {
   const cases = [
     [{ externalIp: '100.70.1.1' }, 'shared'],

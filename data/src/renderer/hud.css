@@ -213,6 +213,8 @@ html[data-theme="hud"] .toast { border-color: var(--line); background: #0b0c0e; 
 html[data-theme="hud"] .ctx-menu button:hover { background: var(--accent-soft); color: var(--text); }
 html[data-theme="hud"] .step-dot.active { background: var(--accent); color: var(--on-accent); }
 html[data-theme="hud"] .modal { background: rgba(2, 3, 4, 0.78); }
+/* Solid, so the screen behind a dialog does not show through its text. */
+html[data-theme="hud"] .modal-box { background: #0c0d10; }
 html[data-theme="hud"] .settings-group { border-color: var(--border); border-radius: 0; }
 html[data-theme="hud"] .settings-group legend { color: var(--muted); font-size: 11px; letter-spacing: 0.16em; text-transform: uppercase; }
 html[data-theme="hud"] .tour-count { font-family: var(--mono); color: var(--accent); letter-spacing: 0.12em; }

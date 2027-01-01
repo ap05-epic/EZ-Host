@@ -27,12 +27,11 @@ const socketFile = process.env.EZHOST_SOCKET || (process.env.RUNTIME_DIRECTORY ?
 /** The addresses behind "tailscale" and "lan" right now. Both can appear later than we do. */
 function listenAddresses(setting) {
   const { lanIPv4 } = require('../api/handlers');
+  const { tailscaleAddress } = require('../engine/network');
   const out = new Set();
   for (const word of String(setting || '').split(',').map((s) => s.trim()).filter(Boolean)) {
     if (word === 'tailscale') {
-      for (const [name, list] of Object.entries(os.networkInterfaces())) {
-        if (/^tailscale/i.test(name)) for (const a of list) if (a.family === 'IPv4') out.add(a.address);
-      }
+      if (tailscaleAddress()) out.add(tailscaleAddress());
     } else if (word === 'lan') lanIPv4().forEach((a) => out.add(a));
     else if (net.isIP(word)) out.add(word);
   }

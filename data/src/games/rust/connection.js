@@ -94,7 +94,7 @@ class RustConnection {
       }
     }
     if (base.confirmed) return this.set('open', { ...base, message: 'A friend has joined from outside your home before, so the port is open.' });
-    return this.set('manual', base);
+    return this.set('manual', this.auto ? base : { ...base, message: 'EZ Host leaves your router alone, so nothing is open to the internet. To let friends in from outside, open the port once by hand with the steps below.' });
   }
 
   note(port, protocol) {

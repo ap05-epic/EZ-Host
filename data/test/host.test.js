@@ -180,6 +180,13 @@ test('a server that does not fit in memory is not started on a shared computer',
   await assert.rejects(manager.start('huge'), /needs about 1024\.5 GB of memory and only .* is free/);
 });
 
+test('the Tailscale address is found, and a home network address is never taken for it', () => {
+  const { tailscaleAddress } = require('../src/engine/network');
+  const v4 = (address) => ({ family: 'IPv4', address, internal: false });
+  assert.strictEqual(tailscaleAddress({ eth0: [v4('192.168.1.20')], tailscale0: [{ family: 'IPv6', address: 'fd7a::1' }, v4('100.64.0.5')] }), '100.64.0.5');
+  assert.strictEqual(tailscaleAddress({ Ethernet: [v4('192.168.1.20')] }), null);
+});
+
 test('the service stays inside its own memory limit, not counting files kept in memory', () => {
   const root = tmp();
   const self = path.join(root, 'self');

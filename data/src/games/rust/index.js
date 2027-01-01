@@ -22,7 +22,7 @@ const { RustProcess } = require('./process');
 const { RustConnection } = require('./connection');
 const { firewallStatus, allowThroughFirewall } = require('./firewall');
 const { localAccounts, findAccount, Avatars } = require('./steam');
-const { isPrivate, lanAddresses, isNeighbour } = require('../../engine/network');
+const { isPrivate, lanAddresses, isNeighbour, tailscaleAddress } = require('../../engine/network');
 const { freeMemoryMb } = require('../../engine/memory');
 const { RustPlugins } = require('./plugins');
 const { RustMap, parseEntities } = require('./map');
@@ -200,7 +200,7 @@ class RustGame {
   }
 
   /** Create a Rust server and install it in the background. */
-  async create({ name, worldSize, seed, mapLink = '', settings = {}, friendsOnly = true, openPort = true, hostSteamId = null, plugins = true, preset = null } = {}) {
+  async create({ name, worldSize, seed, mapLink = '', settings = {}, friendsOnly = true, openPort = null, hostSteamId = null, plugins = true, preset = null } = {}) {
     if (!String(name || '').trim()) throw new Error('Give the server a name');
     const map = await this.chooseMap({ worldSize, seed, mapLink });
     const size = map.worldSize;
@@ -215,7 +215,8 @@ class RustGame {
         ...map,
         maxPlayers: whole(settings.maxPlayers, 1, 200, 10),
         friendsOnly: friendsOnly !== false,
-        openPort: openPort !== false,
+        // A home server holds more than games, so its router only opens up when the owner asks for it.
+        openPort: typeof openPort === 'boolean' ? openPort : !this.m.remote,
         listed: false,
         host,
         friends: host ? [host] : [],
@@ -699,9 +700,11 @@ class RustGame {
     const config = this.m.readConfig(id);
     const port = Number(config.port);
     const connection = this.connections.get(id);
+    const tailscale = tailscaleAddress();
     return {
       port,
       local: `localhost:${port}`,
+      tailscale: tailscale ? `${tailscale}:${port}` : null,
       lan: lanAddresses().map(({ adapter, address }) => ({ adapter, address: `${address}:${port}` })),
       openPort: config.rust.openPort !== false,
       listed: Boolean(config.rust.listed),

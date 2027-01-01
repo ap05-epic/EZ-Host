@@ -1000,7 +1000,7 @@ function renderStatus(s) {
         ? `${startup.label || 'Starting Minecraft server'}. Large Forge packs can take several minutes; Console shows the latest details.`
         : 'Loading mods and the world. Large modpacks can take several minutes.';
   } else if (s.status === 'running') {
-    help = players.length ? 'Players online:' : s.game === 'rust' ? 'Your server is up. Send your friends the link from Friends\' setup.' : 'Your server is up. Share the address below with your friends.';
+    help = players.length ? 'Players online:' : s.game === 'rust' ? 'Your server is up. Friends\' setup shows how your friends join.' : 'Your server is up. Share the address below with your friends.';
   } else if (s.status === 'stopping') {
     help = 'Saving the world…';
   } else if (s.crashed) {
