@@ -207,7 +207,9 @@ class RustGame {
     if (!String(name || '').trim()) throw new Error('Give the server a name');
     const map = await this.chooseMap({ worldSize, seed, mapLink });
     const size = map.worldSize;
-    const host = hostSteamId ? this.hostAccounts().find((a) => a.steamId === hostSteamId) || (cfg.STEAM_ID.test(hostSteamId) ? { steamId: hostSteamId, name: '' } : null) : null;
+    let host = hostSteamId ? this.hostAccounts().find((a) => a.steamId === hostSteamId) || null : null;
+    // Chosen on another PC, which only sends the number: ask Steam for the name that goes with it.
+    if (!host && cfg.STEAM_ID.test(hostSteamId || '')) host = await findAccount(hostSteamId).catch(() => ({ steamId: hostSteamId, name: '' }));
     const id = await this.m.createConfig(name, memoryForMap(size), { type: 'rust' });
     await this.m.updateConfig(id, {
       game: 'rust',

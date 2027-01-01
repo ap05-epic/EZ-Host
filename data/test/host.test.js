@@ -15,7 +15,7 @@ const { Rcon } = require('../src/engine/rcon');
 const { zipTar } = require('../src/engine/archive');
 const { underLimit } = require('../src/engine/memory');
 const network = require('../src/engine/network');
-const { parseAddress, explainSsh, openTunnel, RemoteHosts } = require('../src/main/remote');
+const { parseAddress, explainSsh, openTunnel, forPage, RemoteHosts } = require('../src/main/remote');
 
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'ezhost-host-'));
 const quiet = () => {};
@@ -344,6 +344,13 @@ test('saved computers are remembered and can be forgotten', async () => {
   assert.deepStrictEqual(remote.list(), [{ address: 'anna@nas', name: 'homelab', local: 40000, atStart: true, open: false }]);
   await remote.forget('anna@nas');
   assert.deepStrictEqual(remote.read(), { hosts: [], openAtStart: null });
+});
+
+test('a Steam name cannot break out of the line that hands it to the page', () => {
+  const players = [{ steamId: '76561198000000001', name: '</script>"\'\u2028`${1}' }];
+  const text = forPage(players);
+  assert.ok(!/[<\u2028]/.test(text));
+  assert.deepStrictEqual(new Function(`return ${text}`)(), players);
 });
 
 test('the installer and the service are sound', { skip: process.platform === 'win32' }, () => {

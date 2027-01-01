@@ -12,6 +12,8 @@ const net = require('net');
 const path = require('path');
 const { spawn } = require('child_process');
 
+const { localAccounts } = require('../games/rust/steam');
+
 const HOST_PORT = 27800;
 const SSH_LOGIN = /^(?:([a-z_][a-z0-9_.-]{0,31})@)?([a-z0-9](?:[a-z0-9.-]{0,253}[a-z0-9])?)(?::(\d{1,5}))?$/i;
 
@@ -101,6 +103,9 @@ async function openTunnel({ login, port }, { wanted, ssh = sshProgram(), timeout
   return { url: `http://127.0.0.1:${local}/enter#${code}`, local, close, onClose: (fn) => { closed = fn; if (child.exitCode !== null) fn(); } };
 }
 
+/** As text that is safe inside a script. */
+const forPage = (value) => JSON.stringify(value).replace(/[<\u2028\u2029]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
+
 /** What the page at this address says it is: { ezhost, name }, or null when it is not EZ Host. */
 const askName = (origin) => fetch(`${origin}/api/hello`, { signal: AbortSignal.timeout(8000) })
   .then((r) => r.json())
@@ -109,8 +114,8 @@ const askName = (origin) => fetch(`${origin}/api/hello`, { signal: AbortSignal.t
 
 /** The saved computers, and the windows that are open on them. */
 class RemoteHosts {
-  constructor({ dir, electron, icon, tunnel = openTunnel }) {
-    Object.assign(this, { file: path.join(dir, 'other-computers.json'), electron, icon, tunnel });
+  constructor({ dir, electron, icon, tunnel = openTunnel, accounts = localAccounts }) {
+    Object.assign(this, { file: path.join(dir, 'other-computers.json'), electron, icon, tunnel, accounts });
     this.windows = new Map();
     this.opening = new Map();
   }
@@ -189,6 +194,11 @@ class RemoteHosts {
       return { action: 'deny' };
     });
     win.webContents.on('will-navigate', (e, to) => { if (!ownPage(to)) e.preventDefault(); });
+    // Your own computer, reached with your own login: tell its page who plays on this PC, so a new
+    // Rust server there can make you its owner. A page at a plain web address is not told anything.
+    if (link) win.webContents.on('dom-ready', () => {
+      if (ownPage(win.webContents.getURL())) win.webContents.executeJavaScript(`window.EZHOST_PLAYERS = ${forPage(this.accounts())}; 0`).catch(() => {});
+    });
     win.webContents.session.setPermissionRequestHandler((_contents, permission, allow) => allow(['notifications', 'clipboard-sanitized-write'].includes(permission)));
     win.on('closed', () => {
       this.windows.delete(address);
@@ -233,4 +243,4 @@ class RemoteHosts {
   }
 }
 
-module.exports = { RemoteHosts, parseAddress, explainSsh, openTunnel };
+module.exports = { RemoteHosts, parseAddress, explainSsh, openTunnel, forPage };

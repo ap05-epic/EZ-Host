@@ -43,8 +43,9 @@ RestrictSUIDSGID=yes
 RestrictRealtime=yes
 RemoveIPC=yes
 
-# --- How much it may take: games come after everything else this computer does.
-CPUWeight=50
+# --- How much it may take. A game needs one or two cores, but it needs them on time, so it goes
+# first when everything is busy at once. For the disk and for memory it comes after the rest.
+CPUWeight=200
 IOWeight=50
 MemoryHigh=70%
 MemoryMax=75%

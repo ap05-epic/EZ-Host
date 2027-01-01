@@ -118,7 +118,7 @@ All three games work the same way as on Windows, and servers that were running s
 
 **What it can touch.** It runs as its own user `ezhost`, without any administrator rights, and can only write to `/var/lib/ez-host`. Home folders and the drives under `/mnt`, `/media` and `/srv` are hidden from it, so a bad mod or plugin can't read your files. It may use at most 75 % of the memory, and other programs go first when the computer is busy. Like any program, a mod can still use the network.
 
-**How friends join.** Minecraft and Zomboid work through playit.gg, without touching the router. For Rust, forward its UDP port (28015 for the first server) to that computer, or share that computer with your friend in [Tailscale](https://tailscale.com/kb/1084/sharing), which needs no open port. The server page shows the line to paste for both. The invite page is off at first, because it needs the same port for TCP as well.
+**How friends join.** Minecraft and Zomboid work through playit.gg, without touching the router. For Rust, forward its UDP port (28015 for the first server) to that computer, or share that computer with your friend in [Tailscale](https://tailscale.com/kb/1084/sharing), which needs no open port. The server page shows the line to paste for both, and the Tailscale rule that lets a friend reach the game and nothing else on that computer. Set that rule before you share it. The invite page is off at first, because it needs the same port for TCP as well.
 
 A friend can help run things: make a co-host account on the **Tools** tab and tick what they may do.
 

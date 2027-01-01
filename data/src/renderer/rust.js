@@ -74,7 +74,7 @@ async function openRustNew() {
   renderRustNew();
   const [accounts, presets] = await Promise.all([attempt(() => api.rustHostAccounts()), attempt(() => api.rustPresets())]);
   if (!state.rustNew) return;
-  state.rustNew.accounts = accounts || [];
+  state.rustNew.accounts = [...(accounts || []), ...(REMOTE && window.EZHOST_PLAYERS) || []];
   state.rustNew.presets = presets || [];
   fill($('rustnew-host'),
     state.rustNew.accounts.map((a) => el('option', { value: a.steamId }, `${a.name || a.steamId} (Steam on this PC)`)),
@@ -301,7 +301,21 @@ function rustTailscale(address) {
   const command = `client.connect ${address}`;
   return el('div', {},
     el('div', { class: 'address' }, el('span', { class: 'who' }, 'Over Tailscale, press F1 and paste'), el('code', {}, command), copyButton(command)),
-    el('p', { class: 'muted small' }, `Works for you, and for friends you share ${REMOTE ? PLACE : 'this PC'} with in Tailscale. Your router stays closed.`));
+    el('p', { class: 'muted small' }, `Works for you, and for friends you share ${REMOTE ? PLACE : 'this PC'} with in Tailscale. Your router stays closed.`),
+    tailscaleLimit(address));
+}
+
+/** Sharing opens everything on that computer to a friend, so this is the rule that leaves only the game. */
+function tailscaleLimit(address) {
+  const rules = `"grants": [
+  {"src": ["autogroup:member", "autogroup:tagged"], "dst": ["*"], "ip": ["*"]},
+  {"src": ["autogroup:shared"], "dst": ["*"], "ip": ["udp:${address.split(':').pop()}"]}
+],`;
+  return el('details', { class: 'lan' },
+    el('summary', {}, 'Before you share it: let friends reach the game and nothing else'),
+    el('p', { class: 'muted small' }, `Somebody you share ${REMOTE ? PLACE : 'this PC'} with can normally reach everything it offers in Tailscale. Open the Access controls page in Tailscale, and put this in place of the "grants" part that lets everybody reach everything ("src": ["*"]). Your own devices keep working as before.`),
+    el('pre', { class: 'small' }, rules),
+    copyButton(rules));
 }
 
 /** The Invite link card on the Friends' setup tab. */
