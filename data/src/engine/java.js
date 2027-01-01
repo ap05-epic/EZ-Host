@@ -6,6 +6,7 @@ const fsp = require('fs/promises');
 const path = require('path');
 const AdmZip = require('adm-zip');
 const { getJson, download } = require('./http');
+const { unpackTar } = require('./archive');
 
 // Adoptium does not ship every major version (16 was short-lived).
 // Each Minecraft version runs fine on the next LTS up from what it asks for.
@@ -69,12 +70,9 @@ async function ensureJava(requiredMajor, javaRoot, { log = () => {}, onProgress 
   if (pkg.name.endsWith('.zip')) {
     new AdmZip(archive).extractAllTo(staging, true);
   } else {
-    // tar.gz on macOS/Linux; Windows 10+ also ships tar.
+    // tar.gz on macOS/Linux.
     await fsp.mkdir(staging, { recursive: true });
-    const { execFile } = require('child_process');
-    await new Promise((resolve, reject) =>
-      execFile('tar', ['-xzf', archive, '-C', staging], (err) => (err ? reject(err) : resolve()))
-    );
+    await unpackTar(archive, staging);
   }
   await fsp.rm(dir, { recursive: true, force: true });
   await fsp.rename(staging, dir);

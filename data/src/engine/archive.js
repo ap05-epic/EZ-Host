@@ -18,4 +18,20 @@ function zipTar(args, what = 'Archive failed') {
   }));
 }
 
-module.exports = { zipTar };
+/**
+ * Unpack a .tar.gz into a folder that exists. Not with GNU tar when it can be
+ * helped: the one in newer Ubuntu versions opens files in subfolders with a
+ * system call (openat2) that the locked down Linux service is not given, and
+ * stops with "Function not implemented".
+ */
+async function unpackTar(archive, dest) {
+  const run = (program) => new Promise((resolve, reject) => execFile(program, ['-xzf', archive, '-C', dest], { windowsHide: true }, (err) => (err ? reject(err) : resolve())));
+  try {
+    await run(ZIP_TAR);
+  } catch (err) {
+    if (err.code !== 'ENOENT') throw err;
+    await run('tar');
+  }
+}
+
+module.exports = { zipTar, unpackTar };

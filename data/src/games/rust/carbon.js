@@ -6,7 +6,7 @@
 const fs = require('fs');
 const fsp = require('fs/promises');
 const path = require('path');
-const { execFile } = require('child_process');
+const { unpackTar } = require('../../engine/archive');
 const AdmZip = require('adm-zip');
 const { download } = require('../../engine/http');
 
@@ -32,7 +32,7 @@ async function unpack(archive, dest) {
     zip.extractAllTo(dest, true);
     return;
   }
-  await new Promise((resolve, reject) => execFile('tar', ['-xzf', archive, '-C', dest], (err) => (err ? reject(err) : resolve())));
+  await unpackTar(archive, dest);
 }
 
 /** Put Carbon in the shared server folder. `again` replaces the files that are there. */

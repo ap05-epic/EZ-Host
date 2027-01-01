@@ -7,6 +7,7 @@ const path = require('path');
 const { spawn, execFile } = require('child_process');
 const AdmZip = require('adm-zip');
 const { download } = require('../../engine/http');
+const { unpackTar } = require('../../engine/archive');
 
 const STEAMCMD_URL = 'https://steamcdn-a.akamaihd.net/client/installer/steamcmd.zip';
 const STEAMCMD_LINUX_URL = 'https://steamcdn-a.akamaihd.net/client/installer/steamcmd_linux.tar.gz';
@@ -29,12 +30,13 @@ function verifyValveSignature(exe) {
 async function ensureSteamCmdLinux(dir, log) {
   const script = path.join(dir, 'steamcmd.sh');
   if (!fs.existsSync('/lib/ld-linux.so.2')) throw new Error('SteamCMD needs two system packages. Install them with: sudo apt install lib32gcc-s1 lib32stdc++6');
-  if (fs.existsSync(script)) return script;
+  // Both, so that a download that was only half unpacked is done again.
+  if (fs.existsSync(script) && fs.existsSync(path.join(dir, 'linux32', 'steamcmd'))) return script;
   await fsp.mkdir(dir, { recursive: true });
   log('Downloading SteamCMD (Valve\'s tool for installing game servers)...');
   const archive = path.join(dir, 'steamcmd_linux.tar.gz');
   await download(STEAMCMD_LINUX_URL, archive);
-  await new Promise((resolve, reject) => execFile('tar', ['-xzf', archive, '-C', dir], (err) => (err ? reject(err) : resolve())));
+  await unpackTar(archive, dir);
   await fsp.rm(archive, { force: true });
   return script;
 }

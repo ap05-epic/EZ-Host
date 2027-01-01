@@ -12,7 +12,7 @@ const { readBridge } = require('../src/host/bridge');
 const { startAutomatically, remembered } = require('../src/host/boot');
 const { ServerManager } = require('../src/engine/manager');
 const { Rcon } = require('../src/engine/rcon');
-const { zipTar } = require('../src/engine/archive');
+const { zipTar, unpackTar } = require('../src/engine/archive');
 const { underLimit } = require('../src/engine/memory');
 const network = require('../src/engine/network');
 const { parseAddress, explainSsh, openTunnel, forPage, RemoteHosts } = require('../src/main/remote');
@@ -214,6 +214,24 @@ test('the service stays inside its own memory limit, not counting files kept in 
   write('memory.high', 'max'); write('memory.max', 'max');
   assert.strictEqual(underLimit({ self, root }), Infinity);
   assert.strictEqual(underLimit({ self: '/nowhere', root }), Infinity);
+});
+
+test('downloads are unpacked without GNU tar, which the locked down service breaks', { skip: process.platform !== 'linux' }, async (t) => {
+  try { execFileSync('bsdtar', ['--version']); } catch { return t.skip('bsdtar is not installed'); }
+  const dir = tmp();
+  fs.mkdirSync(path.join(dir, 'in', 'linux32'), { recursive: true });
+  fs.writeFileSync(path.join(dir, 'in', 'linux32', 'steamcmd'), 'x', { mode: 0o755 });
+  execFileSync('tar', ['-czf', path.join(dir, 'a.tar.gz'), '-C', path.join(dir, 'in'), 'linux32']);
+  // A "tar" that fails the way it does in the service on Ubuntu 26.04.
+  const bin = path.join(dir, 'bin');
+  fs.mkdirSync(bin);
+  fs.writeFileSync(path.join(bin, 'tar'), '#!/bin/sh\necho "tar: linux32/steamcmd: Cannot open: Function not implemented" >&2\nexit 2\n', { mode: 0o755 });
+  const before = process.env.PATH;
+  process.env.PATH = `${bin}:${before}`;
+  t.after(() => { process.env.PATH = before; });
+  fs.mkdirSync(path.join(dir, 'out'));
+  await unpackTar(path.join(dir, 'a.tar.gz'), path.join(dir, 'out'));
+  assert.ok(fs.statSync(path.join(dir, 'out', 'linux32', 'steamcmd')).mode & 0o100);
 });
 
 test('an empty Rust server on a shared computer runs slowly, and at full speed with someone on it', async () => {
