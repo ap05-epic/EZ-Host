@@ -178,6 +178,14 @@ test('a server that does not fit in memory is not started on a shared computer',
   const { manager } = await startHost(t);
   manager.readConfig = () => ({ name: 'Huge', game: 'minecraft', memoryMb: 1024 * 1024, installed: true, eulaAccepted: true });
   await assert.rejects(manager.start('huge'), /needs about 1024\.5 GB of memory and only .* is free/);
+  // A Rust map's number has room in it already, the others get some on top.
+  const free = require('../src/engine/memory').freeMemoryMb();
+  manager.readConfig = () => ({ name: 'Island', game: 'rust', memoryMb: free - 200 });
+  assert.doesNotThrow(() => manager.requireFreeMemory('island'));
+  manager.readConfig = () => ({ name: 'Island', game: 'rust', memoryMb: free + 1024 });
+  assert.throws(() => manager.requireFreeMemory('island'), /pick a smaller map/);
+  manager.readConfig = () => ({ name: 'Blocks', game: 'minecraft', memoryMb: free - 700 });
+  assert.throws(() => manager.requireFreeMemory('blocks'), /less memory in Settings/);
 });
 
 test('a shared computer gets the memory back that building a map took', async () => {

@@ -677,7 +677,8 @@ class ServerManager extends EventEmitter {
     if (!this.remote) return;
     const need = this.memoryNeed(id);
     const free = freeMemoryMb();
-    if (free >= need + 512) return;
+    // The number for a Rust map already has 1.5 GB of room in it (memoryForMap).
+    if (free >= need + (this.isRust(id) ? 0 : 512)) return;
     const gb = (mb) => `${(mb / 1024).toFixed(1)} GB`;
     const others = this.list().filter((s) => s.id !== id && this.isRunning(s.id)).map((s) => s.name);
     throw new Error(`${this.readConfig(id).name} needs about ${gb(need)} of memory and only ${gb(free)} is free. ${others.length ? `Stop ${others.join(' or ')} first` : 'Close something else on that computer'}, or ${this.isRust(id) ? 'pick a smaller map' : 'give it less memory in Settings'}.`);

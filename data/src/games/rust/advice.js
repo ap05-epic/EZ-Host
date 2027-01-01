@@ -17,7 +17,7 @@ function rustAdvice({ totalMb, freeMb = null, running = false, serverMb, worldSi
   const canShrink = worldSize > 2000;
   const spare = totalMb - serverMb;
   if (freeMb !== null) {
-    const enough = running ? freeMb >= 1024 : freeMb >= serverMb + 512;
+    const enough = running ? freeMb >= 1024 : freeMb >= serverMb;
     if (!enough) add('memory', 'bad', running ? 'Memory is nearly used up' : 'Not enough free memory for this map', `The server needs about ${gb(serverMb)}, and ${gb(freeMb)} is free right now. Stop another server${canShrink ? ', or start a smaller map' : ''}.`, canShrink ? 'map' : null);
     else add('memory', 'good', 'Enough memory', `The server uses about ${gb(serverMb)}, and ${gb(freeMb)} is ${running ? 'still ' : ''}free right now.`);
   } else if (spare < 3 * 1024) add('memory', 'bad', 'Not enough memory for this map', `The server needs about ${gb(serverMb)} and this PC has ${gb(totalMb)}. ${canShrink ? 'Start a smaller map.' : 'Close everything else, or host on a PC with more memory.'}`, canShrink ? 'map' : null);

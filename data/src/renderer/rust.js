@@ -121,7 +121,7 @@ function checkRustForm() {
   const link = $('rustnew-link').value.trim();
   const need = rustMemoryMb(size || 0);
   $('rustnew-memory').textContent = r.kind === 'link' && !mapsPage(link) ? 'How much memory it needs depends on the map. Most use 7 to 10 GB.'
-    : REMOTE ? `The server will use about ${formatMb(need)} of memory, and ${PLACE} has ${formatMb(window.EZHOST.availableMb || state.totalMemoryMb)} free right now.${need + 512 > (window.EZHOST.availableMb || state.totalMemoryMb) ? ' Pick a smaller map, or stop another server first.' : ' It grows as people build.'}`
+    : REMOTE ? `The server will use about ${formatMb(need)} of memory, and ${PLACE} has ${formatMb(window.EZHOST.availableMb || state.totalMemoryMb)} free right now.${need > (window.EZHOST.availableMb || state.totalMemoryMb) ? ' Pick a smaller map, or stop another server first.' : ' It grows as people build.'}`
     : need > state.totalMemoryMb * 0.6
       ? `This map needs about ${formatMb(need)} of memory, and this PC has ${formatMb(state.totalMemoryMb)} in total. The game needs a lot of memory too, so pick a smaller map if you also play on this PC.`
       : `The server will use about ${formatMb(need)} of this PC's ${formatMb(state.totalMemoryMb)} of memory. It grows as people build.`;
