@@ -35,7 +35,7 @@ const CHANNEL_PERMISSION = {
   'minecraft:versions': 'server',
   'zomboid:localConfigs': 'server', 'servers:createZomboid': 'settings', 'servers:retryZomboidSetup': 'settings', 'zomboid:settings': 'settings', 'zomboid:saveSettings': 'settings',
   'zomboid:collections': 'server', 'zomboid:previewCollection': 'server', 'zomboid:installCollection': 'settings', 'zomboid:sandbox': 'settings', 'zomboid:items': 'players', 'zomboid:presets': 'server', 'zomboid:applyPreset': 'settings', 'zomboid:vehicles': 'players', 'zomboid:perks': 'players', 'zomboid:mapInfo': 'server', 'zomboid:mapTile': 'server', 'zomboid:positions': 'players', 'zomboid:serverAction': 'tools', 'zomboid:serverOptions': 'settings', 'zomboid:saveServerOptions': 'settings', 'zomboid:saveSandbox': 'settings',
-  'rust:hostAccounts': 'settings', 'servers:createRust': 'settings', 'servers:retryRustSetup': 'settings', 'rust:joinInfo': 'server', 'rust:recheck': 'server', 'rust:allowFirewall': 'settings',
+  'rust:hostAccounts': 'settings', 'servers:createRust': 'settings', 'servers:retryRustSetup': 'settings', 'rust:joinInfo': 'server', 'rust:recheck': 'server', 'rust:retryPhone': 'server', 'rust:allowFirewall': 'settings',
   'rust:settings': 'settings', 'rust:saveSettings': 'settings', 'rust:newWorld': 'settings', 'rust:items': 'players', 'rust:serverAction': 'tools',
   'rust:plugins': 'server', 'rust:setPlugins': 'settings', 'rust:pluginPicks': 'server', 'rust:pluginSearch': 'server', 'rust:pluginInstall': 'settings', 'rust:pluginEnable': 'settings', 'rust:pluginRemove': 'settings', 'rust:pluginUpdates': 'server', 'rust:pluginUpdate': 'settings', 'rust:pluginSettings': 'settings', 'rust:savePluginSettings': 'settings', 'rust:pluginRights': 'settings', 'rust:setPluginRight': 'settings', 'rust:mapInfo': 'server', 'rust:mapDraw': 'server', 'rust:mapLive': 'players', 'rust:mapAction': 'players', 'rust:vehicles': 'players', 'rust:player': 'players', 'rust:rules': 'settings', 'rust:saveRules': 'settings', 'rust:saveRates': 'settings', 'rust:saveEvents': 'settings', 'rust:applyPreset': 'settings', 'rust:presets': 'server', 'rust:setInvite': 'settings', 'rust:pluginFile': 'settings',
   'host:info': 'server', 'settings:app': 'server', 'settings:setApp': 'settings',
@@ -377,6 +377,7 @@ function createApi({ manager, send, session, desktop }) {
   handle('servers:retryRustSetup', (id) => manager.rust.retrySetup(id));
   handle('rust:joinInfo', (id) => manager.rust.joinInfo(id));
   handle('rust:recheck', (id) => manager.rust.recheck(id));
+  handle('rust:retryPhone', (id) => manager.rust.retryPhone(id));
   handle('rust:allowFirewall', () => manager.rust.allowFirewall());
   handle('rust:settings', (id) => manager.rust.settings(id));
   handle('rust:saveSettings', (id, values) => manager.rust.saveSettings(id, values || {}));

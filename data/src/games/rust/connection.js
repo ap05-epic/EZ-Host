@@ -28,9 +28,9 @@ function blockedBy({ publicIp, routerIp }) {
 }
 
 class RustConnection {
-  /** `webPort`: the TCP port of the invite page, which may fail to open without stopping the game. */
-  constructor({ id, port, extraPorts = [], webPort = null, auto = true, confirmedIp = null, onChange = () => {}, log = () => {}, net: network = net }) {
-    Object.assign(this, { id, port, extraPorts, webPort, auto, confirmedIp, onChange, log, net: network });
+  /** `webPort` and `phonePort`: TCP ports of the invite page and the Rust+ phone app, which may fail to open without stopping the game. */
+  constructor({ id, port, extraPorts = [], webPort = null, phonePort = null, auto = true, confirmedIp = null, onChange = () => {}, log = () => {}, net: network = net }) {
+    Object.assign(this, { id, port, extraPorts, webPort, phonePort, auto, confirmedIp, onChange, log, net: network });
     this.router = null;
     this.opened = [];
     this.closed = false;
@@ -81,6 +81,7 @@ class RustConnection {
             this.note(port, 'UDP');
           }
           const web = this.webPort ? await router.open(this.webPort, 'EZ Host invite page', 'TCP').then(() => this.note(this.webPort, 'TCP'), () => false) : false;
+          if (this.phonePort) await router.open(this.phonePort, 'EZ Host Rust phone app', 'TCP').then(() => this.note(this.phonePort, 'TCP'), (err) => this.log(`Your router did not open port ${this.phonePort} for the phone app: ${err.message}`));
           // Stopped while the router was answering: do not leave the port open.
           if (this.closed) {
             await this.release();

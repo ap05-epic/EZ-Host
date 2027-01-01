@@ -35,6 +35,8 @@ const JOINED = /^(\S+?):\d+\/(\d{17})\/(.*) joined \[(\w+)\/(\d+)\]$/;
 const LEFT = /^(\S+?):\d+\/(\d{17})\/(.*) disconnecting: (.*)$/;
 const REJECTED = /^(\S+?):\d+\/(\d{17})\/(.*) Rejecting connection - (.*)$/;
 // The app's own plugin reports who it let in or turned away. Chat lines start with [CHAT], so they never match.
+// What Rust says when its phone app service cannot be used. It then switches that off by itself.
+const PHONE_PROBLEM = /Rust\+ companion server connectivity test failed|Failed to setup companion server registration|Failed to determine public IP address for Rust\+|Companion server failed to start|Failed to check connectivity to the companion server/;
 const COMPANION = /^\[EZ Host\] EZHOST (\{.*\})$/;
 // Steam checks players again after they join; a failed check lands here.
 const AUTH_LOST = /^Kicking (\S+?):\d+\/(\d{17})\/(.*) \(Steam Status "(\w+)"\)/;
@@ -137,6 +139,10 @@ class RustProcess extends EventEmitter {
     // "restart" typed in the console or by an admin in the game counts down, then quits.
     if (/^Restarting in \d+ seconds/.test(line)) this.restartRequested = true;
     if (/Server Shutting Down \(quit\)/.test(line)) this.cleanQuit = true;
+    if (PHONE_PROBLEM.test(line)) {
+      this.phoneProblem = true;
+      this.emit('phone');
+    }
 
     const companion = line.match(COMPANION);
     if (companion) {
@@ -240,6 +246,7 @@ class RustProcess extends EventEmitter {
     this.failure = null;
     this.cleanQuit = false;
     this.restartRequested = false;
+    this.phoneProblem = false;
     this.startedAt = Date.now();
     this.lastLineAt = Date.now();
     this.stagePercent = 1;
@@ -337,4 +344,4 @@ class RustProcess extends EventEmitter {
   }
 }
 
-module.exports = { RustProcess, busyPort, portMessage, JOINED, LEFT, REJECTED, COMPANION };
+module.exports = { RustProcess, busyPort, portMessage, JOINED, LEFT, REJECTED, COMPANION, PHONE_PROBLEM };

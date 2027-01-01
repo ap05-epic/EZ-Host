@@ -10,8 +10,8 @@ const cfg = require('../src/games/rust/config');
 const router = require('../src/games/rust/router');
 const steam = require('../src/games/rust/steam');
 const { RustConnection, blockedBy } = require('../src/games/rust/connection');
-const { RustProcess, busyPort, JOINED, LEFT, REJECTED } = require('../src/games/rust/process');
-const { memoryForMap, explainRejection } = require('../src/games/rust');
+const { RustProcess, busyPort, JOINED, LEFT, REJECTED, PHONE_PROBLEM } = require('../src/games/rust/process');
+const { RustGame, memoryForMap, explainRejection } = require('../src/games/rust');
 const options = require('../src/games/rust/options');
 const map = require('../src/games/rust/map');
 const { PICKS, readHeader, isPlugin } = require('../src/games/rust/plugins');
@@ -157,6 +157,46 @@ test('the port opens while the server runs and closes afterwards', async () => {
   } finally {
     home.close();
   }
+});
+
+test('the phone app gets its own TCP port, and a router that says no does not stop the game', async () => {
+  const home = await fakeRouter();
+  try {
+    const c = connection(home, { phonePort: 28082 });
+    assert.strictEqual((await c.start()).state, 'open');
+    assert.deepStrictEqual(c.opened, [{ port: 28015, protocol: 'UDP' }, { port: 28082, protocol: 'TCP' }]);
+    await c.stop();
+    assert.strictEqual(home.mappings.size, 0);
+  } finally {
+    home.close();
+  }
+  const strict = await fakeRouter({ refuse: (action, field) => (action === 'AddPortMapping' && field('NewProtocol') === 'TCP' ? 501 : null) });
+  try {
+    const c = connection(strict, { phonePort: 28082 });
+    assert.strictEqual((await c.start()).state, 'open');
+    assert.deepStrictEqual(c.opened, [{ port: 28015, protocol: 'UDP' }]);
+    await c.stop();
+  } finally {
+    strict.close();
+  }
+});
+
+test('the phone app is only called ready once the game says so', async () => {
+  const look = async ({ phone = true, phoneProblem = false, answer = 'Server ID: 1' }) => {
+    const game = Object.assign(Object.create(RustGame.prototype), { m: { readConfig: () => ({ port: 28015, rust: { phone } }), processes: new Map([['a', { child: {}, phoneProblem }]]), isRunning: () => true, rcon: async () => answer } });
+    const { on, problem, ready, port } = await game.phoneInfo('a');
+    assert.strictEqual(port, 28082);
+    return [on, problem, ready];
+  };
+  assert.deepStrictEqual(await look({}), [true, false, true]);
+  assert.deepStrictEqual(await look({ answer: 'Companion server is not enabled' }), [true, false, false]);
+  assert.deepStrictEqual(await look({ phoneProblem: true }), [true, true, false]);
+  assert.deepStrictEqual(await look({ phone: false }), [false, false, false]);
+});
+
+test('the app notices when the phone app cannot reach the server', () => {
+  for (const line of ['Rust+ companion server connectivity test failed! Disabling Rust+ features.', 'Failed to setup companion server registration: x']) assert.match(line, PHONE_PROBLEM);
+  assert.doesNotMatch('Rust+ companion server connectivity test has warnings:', PHONE_PROBLEM);
 });
 
 test('routers that only keep permanent entries still work', async () => {
@@ -339,6 +379,14 @@ test('every preset only uses settings the app knows', () => {
     assert.ok(options.OFTEN[p.events] !== undefined);
   }
   assert.strictEqual(known.size, options.GROUPS.flatMap((g) => g.options).length, 'a setting is listed twice');
+});
+
+test('the preset for two fills the island and doubles the scientists', () => {
+  const duo = options.PRESETS.find((p) => p.id === 'duo');
+  assert.strictEqual(options.companionSettings({ rates: duo.rates }).Scientists, 2);
+  assert.strictEqual(options.companionSettings({}).Scientists, 1);
+  assert.strictEqual(options.cleanRates({ scientists: 50 }).scientists, 5);
+  assert.strictEqual(duo.cfg['spawn.max_density'], 1.5);
 });
 
 test('how often events happen becomes console commands', () => {

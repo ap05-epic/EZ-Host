@@ -223,6 +223,7 @@ function rustPortSteps(info) {
     el('div', { class: 'addresses' },
       row('Port (inside and outside)', String(info.port)),
       row('Protocol', info.invite && info.invite.enabled ? 'UDP and TCP' : 'UDP'),
+      info.phone && info.phone.on ? row('For the phone app, a second entry', `${info.phone.port} TCP`) : null,
       c.lanIp ? row(REMOTE ? `${PLACE}'s address` : 'This PC\'s address', c.lanIp) : null));
 }
 
@@ -271,8 +272,28 @@ function renderRustOnline() {
     good && useLink && !invite.reachable ? el('p', { class: 'muted small' }, `Your router did not open the invite page (TCP ${info.port}). If the link does not open for a friend, send them the line for the F1 console instead.`) : null,
     info.tailscale ? rustTailscale(info.tailscale) : null,
     renderRustFirewall(info),
-    unsure || !info.openPort ? rustPortSteps(info) : null);
+    unsure || !info.openPort ? rustPortSteps(info) : null,
+    rustPhone(info));
   renderRustSteps(good || unsure ? command : null, useLink);
+}
+
+/** The Rust+ phone app: how to pair, or what is in the way. */
+function rustPhone(info) {
+  const { phone } = info;
+  if (!phone || !phone.on || !info.running) return null;
+  if (!phone.problem) return el('p', { class: 'muted small' }, phone.ready ? 'Phone app: in the game, press Esc, open Rust+ and choose "Pair with server".' : 'Phone app: Rust is still setting it up. This can take a few minutes after a start.');
+  return el('div', { class: 'notice' },
+    el('strong', {}, 'The Rust+ phone app cannot reach this server'),
+    el('p', {}, `The game itself works fine. For the phone app, your router also has to send TCP port ${phone.port} to ${REMOTE ? PLACE : 'this PC'}.`),
+    el('div', { class: 'row wrap' }, el('button', { class: 'btn btn-ghost', type: 'button', onclick: async (e) => {
+      const id = state.selectedId;
+      e.target.disabled = true;
+      e.target.textContent = 'Trying…';
+      const next = await attempt(() => api.retryRustPhone(id));
+      if (next) info.phone = next;
+      if (id === state.selectedId) renderRustOnline();
+      if (next) toast(next.problem ? 'Still no way in for the phone app' : next.ready ? 'The phone app works. You can pair in the game now.' : 'Rust is still trying. Look again in a few minutes.');
+    } }, 'Try again')));
 }
 
 /** The way in that needs no open port at all. */
@@ -621,6 +642,8 @@ async function loadRustSettings() {
   $('rust-url').value = v.url;
   $('rust-openport').checked = v.openPort;
   $('rust-listed').checked = v.listed;
+  $('rust-phone').checked = v.phone;
+  $('rust-phone-help').textContent = `Team chat, alarms, cameras and the map on your phone. It needs one more port that is open to the internet: TCP ${v.phonePort}.`;
   $('rust-autorestart').checked = s.autoRestart !== false;
   $('rust-saved').textContent = '';
 }
@@ -639,6 +662,7 @@ async function saveRustSettings(event) {
       url: $('rust-url').value.trim(),
       openPort: $('rust-openport').checked,
       listed: $('rust-listed').checked,
+      phone: $('rust-phone').checked,
     });
     await api.update(s.id, { autoRestart: $('rust-autorestart').checked });
     return result;
@@ -646,7 +670,7 @@ async function saveRustSettings(event) {
   if (!saved) return;
   await refreshServers();
   await loadRustSettings();
-  $('rust-saved').textContent = s.status !== 'running' ? 'Saved.' : saved.needsRestart ? 'Saved. Restart the server for the port and game mode changes.' : 'Saved, and already active on the server.';
+  $('rust-saved').textContent = s.status !== 'running' ? 'Saved.' : saved.needsRestart ? 'Saved. Restart the server for the connection and game mode changes.' : 'Saved, and already active on the server.';
 }
 
 // ---------- a new map ----------

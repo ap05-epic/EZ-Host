@@ -39,7 +39,7 @@ The release also has an **`EZ-Host-portable-<version>.zip`**. Unzip it anywhere 
 2. Click **+ New server** and choose what to play:
    - **Minecraft:** a CurseForge, Modrinth App or Prism profile you already play (the server matches your game), any Modrinth modpack, a `.mrpack` file, or plain Minecraft.
    - **Project Zomboid:** a brand-new world with one of the game's presets, a copy of a server you host in-game, and your Steam Workshop collections.
-   - **Rust:** a style of play (for example "Two friends": faster gathering, short nights, slow decay), a map size, and who is the admin. The first start builds the map, which takes a few minutes.
+   - **Rust:** a style of play (for example "Two friends": twice the scientists, a fuller island, faster gathering and short nights), a map size, and who is the admin. The first start builds the map, which takes a few minutes.
 3. Press **Start server**.
 4. **Minecraft and Zomboid:** click **Connect playit.gg** once (free) to get an online address. Send it to your friends and they join from anywhere. **Rust:** click **Copy link** and send it. Your friends open the page, press **Join with Steam**, and they're in (see [Rust and your router](#rust-and-your-router)).
 
@@ -89,6 +89,10 @@ Rust doesn't work through playit.gg. Steam checks that players connect to the sa
 **The invite link** opens a small page that runs on your PC while the server is on. It can't change anything, and it only answers to the exact link. Whoever has the link can join, so send it to friends only. **Friends' setup** can make a new link, which stops the old one, or turn the page off.
 
 **Plugins** need an add-on called [Carbon](https://carbonmod.gg), which EZ Host installs and updates by itself. It also powers the live map, inventories and most player tools. Plugins run on your PC, so only install ones you trust. You can turn it off per server and play plain Rust. Two things Rust doesn't allow: maps can't be uploaded from your PC (friends download a custom map from the same public link the server uses), and flying is only for admins, with the `noclip` command in the game.
+
+**The Rust+ phone app** is off at first, because it needs one more port that is open to the internet (TCP 28082 for the first server). Turn it on under **Settings**, restart the server, and pair in the game. If the app can't get in, the server page says so and has a button to try again. Nothing else in the game depends on it.
+
+**How busy the island is** can be changed on the **Rules** tab: the number of scientists, how full the island is with loot, ore and animals, how fast they come back, vehicles and events.
 
 Plan for about 4.5 to 7 GB of memory for the server, depending on the map, on top of what the game uses. An SSD helps a lot. Rust's big monthly update usually starts a new map, and you and your friends need the same version of the game.
 

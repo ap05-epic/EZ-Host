@@ -95,6 +95,7 @@ contextBridge.exposeInMainWorld('api', {
   retryRustSetup: invoke('servers:retryRustSetup'),
   rustJoinInfo: invoke('rust:joinInfo'),
   recheckRust: invoke('rust:recheck'),
+  retryRustPhone: invoke('rust:retryPhone'),
   allowRustFirewall: invoke('rust:allowFirewall'),
   rustSettings: invoke('rust:settings'),
   saveRustSettings: invoke('rust:saveSettings'),

@@ -63,6 +63,9 @@ const DEFAULTS = { 'decay.scale': '1', 'decay.upkeep': 'true', 'server.descripti
 // What only the app's own plugin can do to a player.
 const COMPANION_ACTIONS = ['heal', 'vitals', 'teleport', 'teleport-to', 'item-amount', 'item-repair', 'item-remove', 'clear', 'learn', 'protect', 'hide'];
 
+/** The port the Rust+ phone app uses. Rust's own choice, and its service only accepts 10000 and up. */
+const phonePort = (port) => Math.max(10000, Number(port) + 67);
+
 const exeName = () => (process.platform === 'win32' ? 'RustDedicated.exe' : 'RustDedicated');
 const whole = (value, min, max, fallback) => {
   const n = Math.floor(Number(value));
@@ -370,8 +373,10 @@ class RustGame {
     await fsp.mkdir(this.cfgDir(id), { recursive: true });
     await fsp.mkdir(path.join(this.installDir, 'server'), { recursive: true });
     const config = this.m.readConfig(id);
-    // The phone app link (Rust+) needs another open port, so it stays off unless the host set it up.
-    if (cfg.readServerCfg(this.serverCfg(id))['app.port'] === undefined) cfg.writeServerCfg(this.serverCfg(id), { 'app.port': '-1' });
+    // The phone app link (Rust+) needs another open port, so it stays off until the host wants it.
+    // A port somebody wrote in the file by hand stays as it is.
+    const { phone } = this.options(id);
+    if (typeof phone === 'boolean' || cfg.readServerCfg(this.serverCfg(id))['app.port'] === undefined) cfg.writeServerCfg(this.serverCfg(id), { 'app.port': phone ? String(phonePort(config.port)) : '-1' });
     if (this.pluginsOn(id)) {
       try {
         await carbon.ensureCarbon(this.installDir, { log, progress });
@@ -427,6 +432,7 @@ class RustGame {
       if (timer.unref) timer.unref();
       this.timers.set(id, timer);
     });
+    proc.on('phone', () => this.m.emit('rust', id));
     proc.on('exit', () => {
       clearInterval(this.timers.get(id));
       this.timers.delete(id);
@@ -698,6 +704,7 @@ class RustGame {
       // The second port only matters for the public server list.
       extraPorts: config.rust.listed ? [port + 1] : [],
       webPort: this.pages.has(id) ? port : null,
+      phonePort: config.rust.phone ? phonePort(port) : null,
       auto: config.rust.openPort !== false,
       confirmedIp: config.rust.confirmedIp || null,
       log,
@@ -724,9 +731,36 @@ class RustGame {
       running: this.running(id),
       connection: connection ? connection.state : null,
       invite: this.inviteInfo(id),
+      phone: await this.phoneInfo(id),
       linked: this.linked(id),
       firewall: await firewallStatus(this.exe()),
     };
+  }
+
+  /** The Rust+ phone app. The game's own service tests the port at every start and says when it cannot get in. */
+  async phoneInfo(id) {
+    const { rust, port } = this.m.readConfig(id);
+    const proc = this.m.processes.get(id);
+    const on = rust.phone === true;
+    const problem = Boolean(on && proc && proc.child && proc.phoneProblem);
+    // "not enabled" without a problem means it is still signing in with the game's own service.
+    const ready = on && !problem && this.m.isRunning(id) && !/not enabled/i.test(await this.m.rcon(id, 'app.info').catch(() => 'not enabled'));
+    return { on, port: phonePort(port), problem, ready };
+  }
+
+  /** Let the game test the phone port again, for example after opening it on the router. */
+  async retryPhone(id) {
+    if (!this.m.isRunning(id)) throw new Error('Start the server first');
+    const proc = this.m.processes.get(id);
+    proc.phoneProblem = false;
+    await this.m.rcon(id, 'app.retry_initialize true');
+    let info = await this.phoneInfo(id);
+    for (let i = 0; i < 15 && !info.problem && !info.ready; i += 1) {
+      await new Promise((r) => setTimeout(r, 1000));
+      info = await this.phoneInfo(id);
+    }
+    this.m.emit('rust', id);
+    return info;
   }
 
   /** Look at the router again, for example after opening the port by hand. */
@@ -1164,6 +1198,8 @@ class RustGame {
       port: Number(config.port),
       openPort: config.rust.openPort !== false,
       listed: Boolean(config.rust.listed),
+      phone: config.rust.phone === true,
+      phonePort: phonePort(config.port),
       headerImage: file['server.headerimage'] || '',
       url: file['server.url'] || '',
       worldSize: config.rust.worldSize,
@@ -1214,6 +1250,7 @@ class RustGame {
       maxPlayers,
       ...(typeof values.openPort === 'boolean' ? { openPort: values.openPort } : {}),
       ...(typeof values.listed === 'boolean' ? { listed: values.listed } : {}),
+      ...(typeof values.phone === 'boolean' ? { phone: values.phone } : {}),
     });
     if (patch['server.hostname']) await this.m.updateConfig(id, { name: patch['server.hostname'] });
     const after = this.settings(id);
@@ -1222,7 +1259,7 @@ class RustGame {
       if (name === 'server.gamemode') continue; // only read while starting
       await this.m.rcon(id, `${name} ${cfg.setting(value ?? DEFAULTS[name])}`);
     }
-    return { ...after, needsRestart: ['port', 'gameMode', 'openPort', 'listed'].some((key) => after[key] !== before[key]) };
+    return { ...after, needsRestart: ['port', 'gameMode', 'openPort', 'listed', 'phone'].some((key) => after[key] !== before[key]) };
   }
 
   /**
