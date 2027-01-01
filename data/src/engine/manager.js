@@ -2180,7 +2180,9 @@ class ServerManager extends EventEmitter {
       this.emit('status', id, 'stopping');
       return;
     }
-    if (proc) await proc.stop();
+    if (!proc) return;
+    proc.restartRequested = false; // stopping wins over a restart that was on its way
+    await proc.stop();
   }
 
   sendCommand(id, command) {

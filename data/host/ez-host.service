@@ -46,8 +46,8 @@ RemoveIPC=yes
 # --- How much it may take: games come after everything else this computer does.
 CPUWeight=50
 IOWeight=50
-MemoryHigh=55%
-MemoryMax=60%
+MemoryHigh=70%
+MemoryMax=75%
 MemorySwapMax=1G
 # If memory runs out after all, the game goes first, and EZ Host itself stays to say so.
 OOMScoreAdjust=500

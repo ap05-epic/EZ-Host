@@ -180,6 +180,20 @@ test('a server that does not fit in memory is not started on a shared computer',
   await assert.rejects(manager.start('huge'), /needs about 1024\.5 GB of memory and only .* is free/);
 });
 
+test('a shared computer gets the memory back that building a map took', async () => {
+  const { RustGame } = require('../src/games/rust');
+  const run = async ({ remote = true, newWorld = true, online = [] }) => {
+    const proc = { newWorld, restartRequested: false, stops: 0, stop: async () => { proc.stops += 1; } };
+    const game = Object.assign(Object.create(RustGame.prototype), { m: { remote, isRunning: () => true, players: () => online } });
+    await game.freeBuildMemory('a', proc, () => {});
+    return [proc.restartRequested, proc.stops];
+  };
+  assert.deepStrictEqual(await run({}), [true, 1]);
+  assert.deepStrictEqual(await run({ newWorld: false }), [false, 0]); // the second start: no endless restarts
+  assert.deepStrictEqual(await run({ online: ['Sam'] }), [false, 0]);
+  assert.deepStrictEqual(await run({ remote: false }), [false, 0]);
+});
+
 test('the Tailscale address is found, and a home network address is never taken for it', () => {
   const { tailscaleAddress } = require('../src/engine/network');
   const v4 = (address) => ({ family: 'IPv4', address, internal: false });

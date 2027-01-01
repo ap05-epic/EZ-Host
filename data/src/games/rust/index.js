@@ -454,6 +454,19 @@ class RustGame {
     if (!this.map.saved(id)) await this.map.draw(id).catch((err) => log(`Map picture: ${err.message}`));
     await this.pace(id);
     proc.on('players', () => this.pace(id).catch(() => {}));
+    await this.freeBuildMemory(id, proc, log);
+  }
+
+  /**
+   * Building a map leaves 0.6 to 0.8 GB behind that Rust only gives back when it
+   * starts again (measured at sizes 2500 and 3500). On a computer that also does
+   * other work that is worth one restart, as long as nobody is on yet.
+   */
+  async freeBuildMemory(id, proc, log) {
+    if (!this.m.remote || !proc.newWorld || this.m.players(id).length || !this.m.isRunning(id)) return;
+    log('The map is built. Restarting once, which frees the memory that building it took.');
+    proc.restartRequested = true;
+    await proc.stop();
   }
 
   /**
