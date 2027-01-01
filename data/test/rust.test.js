@@ -18,7 +18,6 @@ const { PICKS, readHeader, isPlugin } = require('../src/games/rust/plugins');
 const { InviteServer, joinLink, plainIp } = require('../src/games/rust/invite');
 const { VEHICLES, CREATURES, vehicleName } = require('../src/games/rust/vehicles');
 const { rustAdvice } = require('../src/games/rust/advice');
-const { ensureSteamCmd } = require('../src/games/zomboid/steamcmd');
 
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'ezhost-rust-'));
 const A = '76561198000000001';
@@ -222,10 +221,6 @@ test('stopping during the check does not leave the port open', async () => {
   } finally {
     home.close();
   }
-});
-
-test('Zomboid hosting still says it needs Windows', { skip: process.platform === 'win32' }, async () => {
-  await assert.rejects(ensureSteamCmd(tmp()), /Hosting Project Zomboid is only supported on Windows/);
 });
 
 test('a port that another program holds is noticed before and during startup', async () => {

@@ -15,7 +15,8 @@ The app only contacts other services when you ask it to, and only for what that 
 - **uMod and Carbon (GitHub):** to search for and download Rust plugins, and the add-on that runs them. Plugins are made by other people and can contact services of their own.
 - **files.facepunch.com:** to show pictures of Rust items.
 - **playit.gg:** if you choose to connect it, to give each server an online address. playit.gg's own privacy policy applies to that service.
+- **Another computer of yours:** if you connect to EZ Host on a Linux server, the app talks to that computer only, through SSH or the address you gave. It saves the address and a name for it. Keys and passwords stay with SSH, and EZ Host never sees them.
 
-Your servers, settings and files stay on your PC, in `%APPDATA%\self-host-mc`. Uninstalling EZ Host keeps them.
+Your servers, settings and files stay on your PC, in `%APPDATA%\self-host-mc`, or on your Linux server in `/var/lib/ez-host`. Uninstalling EZ Host keeps them. On a Linux server, passwords and sign-ins are stored as hashes.
 
 Questions: open an issue at https://github.com/Ish-2601/EZ-Host/issues.

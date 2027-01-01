@@ -3,9 +3,9 @@ const fs = require('fs');
 const fsp = require('fs/promises');
 const path = require('path');
 const crypto = require('crypto');
-const { execFile } = require('child_process');
 const AdmZip = require('adm-zip');
 const { safeJoin } = require('./paths');
+const { zipTar } = require('./archive');
 
 const INTERNAL = new Set(['selfhost.json', '.selfhost']);
 
@@ -95,10 +95,7 @@ async function createZip(root, relative, dest) {
   const source = await checkedPath(root, relative);
   const stat = await fsp.stat(source);
   if (!stat.isDirectory()) throw new Error('Choose a folder to archive');
-  const tar = process.platform === 'win32' ? path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'tar.exe') : 'tar';
-  await new Promise((resolve, reject) => execFile(tar, ['-a', '-c', '-f', dest, '-C', path.dirname(source), '--', path.basename(source)], { windowsHide: true, maxBuffer: 16 * 1024 * 1024 }, (err, _out, stderr) => {
-    if (err) reject(new Error(stderr || err.message)); else resolve();
-  }));
+  await zipTar(['-a', '-c', '-f', dest, '-C', path.dirname(source), '--', path.basename(source)], 'Could not make the zip');
 }
 
 async function extractZip(root, relative) {

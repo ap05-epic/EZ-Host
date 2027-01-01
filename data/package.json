@@ -6,7 +6,9 @@
   "private": true,
   "scripts": {
     "start": "electron .",
+    "start:host": "node src/host/index.js run",
     "dist": "electron-builder --win nsis",
+    "dist:host": "node scripts/build-host.js",
     "test": "node --test \"test/*.test.js\"",
     "make-icon": "electron scripts/make-icon.js",
     "test:engine": "node scripts/engine-smoke.js",

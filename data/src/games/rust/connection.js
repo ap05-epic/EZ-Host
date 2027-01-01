@@ -5,14 +5,14 @@ const net = require('./router');
 const RENEW_MS = 30 * 60 * 1000;
 
 const MESSAGES = {
-  checking: 'Checking how friends can reach this PC…',
+  checking: 'Checking how friends can connect…',
   open: 'Your router is letting friends in.',
   manual: 'Your router did not open the port by itself. Open it once by hand, using the steps below.',
   conflict: 'Your router already sends this port to another device. Change the port in Settings, or remove the old entry in your router.',
-  shared: 'Your internet provider shares one address between several homes, so nobody outside can connect to this PC. Ask your provider for your own public IP address, or try a free virtual network such as ZeroTier.',
-  router: 'There are two routers in a row between this PC and the internet, so opening the port on one is not enough. Set the first box to "bridge mode", or open the port on both.',
-  vpn: 'This PC goes online through a VPN or proxy. Turn it off while you host: Steam turns friends away when the server\'s address does not match.',
-  offline: 'This PC does not seem to be online.',
+  shared: 'Your internet provider shares one address between several homes, so nobody outside can connect to your home. Ask your provider for your own public IP address, or try a free virtual network such as ZeroTier.',
+  router: 'There are two routers in a row between the server and the internet, so opening the port on one is not enough. Set the first box to "bridge mode", or open the port on both.',
+  vpn: 'The computer that runs the server goes online through a VPN or proxy. Turn it off while you host: Steam turns friends away when the server\'s address does not match.',
+  offline: 'The computer that runs the server does not seem to be online.',
 };
 
 /**
@@ -56,10 +56,11 @@ class RustConnection {
   }
 
   async run() {
+    const own = await this.net.findOutgoingAddress();
     const lan = this.net.lanAddresses();
     const [publicIp, router, gateway] = await Promise.all([
       this.net.publicAddress(),
-      this.net.findRouter().catch(() => null),
+      this.net.findRouter(own ? { addresses: [own] } : {}).catch(() => null),
       this.net.gatewayAddress(),
     ]);
     if (this.closed) return this.state;
@@ -67,7 +68,7 @@ class RustConnection {
     const base = { publicIp, gateway, lanIp: (router && router.localAddress) || (lan[0] && lan[0].address) || null, routerName: router ? router.name : null, confirmed: Boolean(publicIp && this.confirmedIp === publicIp) };
     if (!publicIp && !router) return this.set('offline', base);
     // Some PCs sit on the internet directly, with no router to ask.
-    if (publicIp && lan.some((a) => a.address === publicIp)) return this.set('open', { ...base, message: 'This PC is directly on the internet, so friends can connect.' });
+    if (publicIp && lan.some((a) => a.address === publicIp)) return this.set('open', { ...base, message: 'Your computer is directly on the internet, so friends can connect.' });
 
     if (router) {
       const routerIp = await router.externalAddress().catch(() => null);

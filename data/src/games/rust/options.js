@@ -303,6 +303,7 @@ class RustOptions {
     let all = this.cached();
     if (!all.length && this.m.isRunning(id)) all = await this.refresh(id).catch(() => []);
     const auto = cfg.readServerCfg(path.join(this.game.cfgDir(id), 'serverauto.cfg'));
+    if (this.m.remote) delete auto['fps.limit']; // may be the slow pace of an empty server, see RustGame.pace
     const value = (key, def) => values[key] ?? auto[key] ?? def;
     return {
       pluginsOn: this.game.pluginsOn(id),
@@ -342,6 +343,7 @@ class RustOptions {
     if (this.m.isRunning(id)) await this.m.rcon(id, 'server.writecfg').catch(() => {});
     // Rust also keeps its own copy of some settings; without this line there, the normal value counts again.
     else cfg.writeServerCfg(path.join(this.game.cfgDir(id), 'serverauto.cfg'), Object.fromEntries(keys.filter((k) => patch[k] === null).map((k) => [k, null])), { create: false });
+    if (patch['fps.limit'] !== undefined) await this.game.pace(id);
     await this.game.setOptions(id, { preset: null });
     return { restart: restart && this.game.running(id) };
   }

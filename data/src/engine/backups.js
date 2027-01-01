@@ -1,12 +1,12 @@
-// Local, restorable server backups. Archives are written with Windows' built-in
+// Local, restorable server backups. Archives are written with the system's own
 // tar so large worlds are not loaded into memory by the UI process.
 const fs = require('fs');
 const fsp = require('fs/promises');
 const path = require('path');
-const { execFile } = require('child_process');
 const crypto = require('crypto');
 const AdmZip = require('adm-zip');
 const { safeJoin } = require('./paths');
+const { zipTar } = require('./archive');
 
 const STORE = path.join('.selfhost', 'backups');
 
@@ -16,16 +16,6 @@ function validateRelative(value) {
     throw new Error(`Invalid server path: ${value}`);
   }
   return normalized;
-}
-
-function runTar(args) {
-  const exe = process.platform === 'win32'
-    ? path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'tar.exe')
-    : 'tar';
-  return new Promise((resolve, reject) => execFile(exe, args, { windowsHide: true, maxBuffer: 16 * 1024 * 1024 }, (err, _stdout, stderr) => {
-    if (err) reject(new Error(`Backup archive failed: ${stderr || err.message}`));
-    else resolve();
-  }));
 }
 
 async function createBackup(serverDir, { reason = 'Manual restore point', settings = {} } = {}) {
@@ -45,7 +35,7 @@ async function createBackup(serverDir, { reason = 'Manual restore point', settin
   const args = ['-a', '-c', '-f', archive, '-C', serverDir];
   for (const entry of excludes) args.push(`--exclude=${entry}`);
   args.push('--', ...includes);
-  await runTar(args);
+  await zipTar(args, 'Backup archive failed');
   const stat = await fsp.stat(archive);
   const item = { id, createdAt: date.toISOString(), reason, size: stat.size, fileName: `${id}.zip` };
   await fsp.writeFile(path.join(store, `${id}.json`), JSON.stringify(item, null, 2));

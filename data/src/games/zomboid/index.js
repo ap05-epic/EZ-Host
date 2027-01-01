@@ -40,7 +40,7 @@ class ZomboidGame {
 
   /** Workshop mods on this PC: the host's Steam downloads plus ones the app fetched. */
   workshop() {
-    return zcfg.scanWorkshop([workshop.steamcmdWorkshopRoot(path.join(this.steamcmdDir, 'steamcmd.exe'))]);
+    return zcfg.scanWorkshop([workshop.steamcmdWorkshopRoot(this.steamcmdDir)]);
   }
 
   /** Vehicles that can be spawned next to a player (game plus turned-on mods). */

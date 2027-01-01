@@ -78,8 +78,9 @@ class Rcon {
       if (!waiter) continue;
       if (waiter.parts) {
         // Long command output arrives in several packets; it is complete once
-        // the reply to the marker packet sent right after the command arrives.
+        // the reply to the marker packet arrives.
         waiter.parts.push(body);
+        if (waiter.parts.length === 1) waiter.sendMarker();
         continue;
       }
       if (waiter.endOf) {
@@ -123,7 +124,11 @@ class Rcon {
     });
   }
 
-  /** Send a command, then a marker packet, and gather every reply packet in between. */
+  /**
+   * Send a command, then a marker packet, and gather every reply packet in between.
+   * The marker waits for the first reply: Minecraft hangs up when two packets
+   * reach it in one piece, which happens often on Linux.
+   */
   sendCommand(cmd) {
     return new Promise((resolve, reject) => {
       if (!this.socket) return reject(new Error('RCON is not connected'));
@@ -138,11 +143,11 @@ class Rcon {
         clearTimeout(timer);
         fn(v);
       };
-      this.pending.set(id, { parts: [], resolve: done(resolve), reject: done(reject) });
+      // An unknown packet type makes the server answer once it is done with the command.
+      const sendMarker = () => this.socket && this.socket.write(packet(markerId, 200, ''));
+      this.pending.set(id, { parts: [], sendMarker, resolve: done(resolve), reject: done(reject) });
       this.pending.set(markerId, { endOf: id, resolve: () => {}, reject: () => {} });
       this.socket.write(packet(id, TYPE_COMMAND, cmd));
-      // An unknown packet type makes the server answer right after the command.
-      this.socket.write(packet(markerId, 200, ''));
     });
   }
 

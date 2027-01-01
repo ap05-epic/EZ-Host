@@ -114,7 +114,7 @@ async function profileWorkshopIds(steamId, which) {
 async function listCollections() {
   const accounts = steamAccounts();
   const notes = [];
-  if (!accounts.length) notes.push('No Steam account was found on this PC.');
+  if (!accounts.length) notes.push(process.platform === 'win32' ? 'No Steam account was found on this PC.' : 'Your own collections cannot be listed here, because Steam is not installed on that computer. Paste a collection\'s link instead.');
   const found = new Map();
   for (const account of accounts) {
     for (const which of ['collections', 'favorites']) {
@@ -155,6 +155,13 @@ function parseCollectionLink(text) {
   return m[1];
 }
 
+/**
+ * Where SteamCMD should download to. On Windows that is its own folder. On
+ * Linux it would pick the home folder, and it refuses its own folder ("Please
+ * set the game install path to something other than the Steam install folder").
+ */
+const downloadDir = (steamcmdDir) => (process.platform === 'win32' ? steamcmdDir : path.join(steamcmdDir, 'workshop'));
+
 /** Download Workshop items anonymously with SteamCMD, in batches. `onProgress(done, total)`. */
 function downloadItems(steamcmd, ids, { onProgress = () => {}, log = () => {} } = {}) {
   return (async () => {
@@ -162,6 +169,7 @@ function downloadItems(steamcmd, ids, { onProgress = () => {}, log = () => {} } 
     for (let i = 0; i < ids.length; i += 25) {
       const batch = ids.slice(i, i + 25);
       const args = ['+login', 'anonymous'];
+      if (process.platform !== 'win32') args.unshift('+force_install_dir', downloadDir(path.dirname(steamcmd)));
       for (const id of batch) args.push('+workshop_download_item', String(APP_ID), String(id));
       args.push('+quit');
       await new Promise((resolve) => {
@@ -180,8 +188,8 @@ function downloadItems(steamcmd, ids, { onProgress = () => {}, log = () => {} } 
 }
 
 /** Where SteamCMD puts downloaded Zomboid Workshop items. */
-function steamcmdWorkshopRoot(steamcmd) {
-  return path.join(path.dirname(steamcmd), 'steamapps', 'workshop', 'content', String(APP_ID));
+function steamcmdWorkshopRoot(steamcmdDir) {
+  return path.join(downloadDir(steamcmdDir), 'steamapps', 'workshop', 'content', String(APP_ID));
 }
 
 module.exports = {

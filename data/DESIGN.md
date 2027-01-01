@@ -13,6 +13,7 @@ If a CSS file disagrees with this document, the CSS wins and this file gets upda
 - **One main action per screen.** Each screen leads with a status card and one primary (filled) button. Everything else is outline or ghost.
 - **No console needed.** Every common action is a button or a right-click menu item. Errors say what to do next, in plain language.
 - **Every new screen works in all three themes and every game.** Use the tokens below, never raw hex in components. Minecraft-only UI must be hidden in the other sections (`html[data-game="zomboid"]`, `html[data-game="rust"]`). Zomboid-only UI uses `.zb-only`, and Rust-only UI uses `.rust-only`. Rust-only styles live in `rust.css`.
+- **The same screens on another computer.** The Linux host serves these pages to a browser. Anything that only works on this PC gets `data-desktop-only`, texts say `PLACE` instead of "this PC" (`place.js`), and every screen also has to fit a 390 px wide phone (`src/host/web/host.css`).
 
 ## Customization (App settings → Look)
 Each choice is a data attribute on `<html>`. `theme-boot.js` sets them before the first paint, so the wrong theme never flashes.

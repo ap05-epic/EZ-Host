@@ -92,6 +92,10 @@ Built: startup progress with stages and a stall warning; hung-start detection (F
 
 Project Zomboid is supported (see README). Not available for Zomboid yet: a world map (no usable map source for a server), pregeneration (Build 42 has a /worldgen command worth wiring up), health and inventory views (the server does not expose them over RCON), server icon (Zomboid has none). Next game: to be chosen.
 
+## Phase 1.8: servers on another computer (2027-01-01)
+
+Built: EZ Host for Linux without a screen, as a protected system service; the same screens in a browser or in a window of the Windows app over SSH; co-hosts can sign in with their own rights; Rust, Zomboid and Minecraft on Linux; servers come back after a restart.
+
 ## Phase 2: reliability
 
 | Feature | Why it matters |
@@ -125,7 +129,7 @@ Project Zomboid is supported (see README). Not available for Zomboid yet: a worl
 | Performance view: TPS, memory and CPU graph, lag warnings | It helps hosts find out why the game feels slow. |
 | Scheduled restarts and in-game warnings | Long-running modded servers leak memory. |
 | Code-signed installer | Removes the SmartScreen warning. |
-| macOS and Linux builds | Friends who host on other systems. |
+| macOS build, and a Linux app with a window | Friends who host on other systems. Linux without a screen is done, see phase 1.8. |
 
 ## Ideas, not scheduled
 

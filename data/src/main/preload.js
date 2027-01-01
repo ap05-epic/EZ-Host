@@ -203,4 +203,10 @@ contextBridge.exposeInMainWorld('api', {
   onStartup: subscribe('server:startup'),
   onInstall: subscribe('server:install'),
   onServersChanged: subscribe('servers:changed'),
+
+  // Servers on another computer (a Linux host). Only in the Windows app.
+  remoteHosts: invoke('remote:list'),
+  connectRemote: invoke('remote:connect'),
+  forgetRemote: invoke('remote:forget'),
+  setRemoteAtStart: invoke('remote:atStart'),
 });

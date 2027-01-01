@@ -1,0 +1,49 @@
+/* Only loaded on the Linux host's page. */
+[data-host="on"] [data-desktop-only] { display: none !important; }
+
+#host-health {
+  display: grid;
+  gap: 2px;
+  padding: 2px 2px 10px;
+  font-size: 12px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+#host-health strong { color: var(--text); font-size: 13px; }
+#host-health .bad { color: var(--danger); }
+#host-health:empty { display: none; }
+
+#host-note {
+  position: fixed;
+  z-index: 80;
+  top: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  max-width: min(560px, calc(100vw - 32px));
+  padding: 10px 16px;
+  border: 1px solid var(--accent);
+  border-radius: 6px;
+  background: var(--panel);
+  color: var(--text);
+}
+#host-note[hidden] { display: none; }
+
+.host-copy { position: fixed; opacity: 0; }
+
+/* Phones and narrow windows: the list of servers goes on top instead of beside. */
+@media (max-width: 760px) {
+  [data-host="on"] body { display: block; height: auto; overflow: auto; }
+  [data-host="on"] .sidebar { width: auto; height: auto; border-right: 0; border-bottom: 1px solid var(--border); }
+  [data-host="on"] .main { height: auto; overflow: visible; padding-inline: 14px; }
+  [data-host="on"] .tabs { overflow-x: auto; flex-wrap: nowrap; }
+  [data-host="on"] .tabs .tab { flex: none; }
+  [data-host="on"] .main { min-width: 0; }
+  [data-host="on"] #hud-strip { margin-inline: -14px; overflow: hidden; }
+  [data-host="on"] :is(.grid-2, .check-grid, .metric-grid) { grid-template-columns: minmax(0, 1fr); }
+  [data-host="on"] :is(.grid-2, .form, .card, .row, .search) > * { min-width: 0; }
+  [data-host="on"] :is(.map-head, .address, .rate, .row, .search, .status-card) { flex-wrap: wrap; }
+  [data-host="on"] :is(.address, .address-big, .advice li) { flex-wrap: wrap; }
+  [data-host="on"] :is(.address, .address-big) code { flex: 1 1 100%; }
+  [data-host="on"] .advice .grow { flex: 1 1 70%; }
+  [data-host="on"] :is(.plug-field, .segmented, .status-card) { max-width: 100%; }
+}

@@ -22,13 +22,14 @@ const { RustProcess } = require('./process');
 const { RustConnection } = require('./connection');
 const { firewallStatus, allowThroughFirewall } = require('./firewall');
 const { localAccounts, findAccount, Avatars } = require('./steam');
-const { isPrivate, lanAddresses } = require('./router');
+const { isPrivate, lanAddresses, isNeighbour } = require('../../engine/network');
+const { freeMemoryMb } = require('../../engine/memory');
 const { RustPlugins } = require('./plugins');
 const { RustMap, parseEntities } = require('./map');
 const { RustOptions, PRESETS, SCENES, companionSettings, checkMapLink, readRustMapsLink } = require('./options');
 const { InviteServer, newToken, joinLink, INVITE_MINUTES } = require('./invite');
 const { VEHICLES, CREATURES } = require('./vehicles');
-const { rustAdvice, CALM_FPS } = require('./advice');
+const { rustAdvice, CALM_FPS, NORMAL_FPS, QUIET_FPS } = require('./advice');
 const carbon = require('./carbon');
 const cfg = require('./config');
 
@@ -163,7 +164,7 @@ class RustGame {
     this.updating = (async () => {
       const first = !fs.existsSync(this.exe());
       if (first) await this.checkDisk();
-      const steamcmd = await ensureSteamCmd(this.steamcmdDir, log, { game: 'Rust', linux: true });
+      const steamcmd = await ensureSteamCmd(this.steamcmdDir, log);
       log(first ? 'Downloading the Rust dedicated server (about 5 GB on disk, one time only)...' : 'Checking for Rust server updates...');
       const run = () => appUpdate(steamcmd, this.installDir, APP_ID, {
         log,
@@ -219,10 +220,12 @@ class RustGame {
         host,
         friends: host ? [host] : [],
         plugins: plugins !== false,
-        invite: { enabled: true, token: newToken() },
+        // The page needs a second open port (TCP), so a home server only gets it when its owner wants it.
+        invite: { enabled: !this.m.remote, token: newToken() },
       },
     });
     this.writeSettings(id, { hostname: name, ...settings });
+    if (this.m.remote) await this.calmDown(id);
     if (PRESETS.some((p) => p.id === preset)) await this.rules.applyPreset(id, preset);
     if (host) cfg.setUser(this.cfgDir(id), { ...host, group: 'owner' });
     return this.beginSetup(id);
@@ -448,6 +451,24 @@ class RustGame {
     await this.rules.refresh(id).catch(() => {});
     // Drawn once per map, so the Map tab and the invite page have it ready.
     if (!this.map.saved(id)) await this.map.draw(id).catch((err) => log(`Map picture: ${err.message}`));
+    await this.pace(id);
+    proc.on('players', () => this.pace(id).catch(() => {}));
+  }
+
+  /**
+   * On a computer that also does other work, an empty island runs slowly: that
+   * takes less than half the processor time. Full speed is back the moment
+   * someone connects, long before they are in.
+   */
+  async pace(id) {
+    if (!this.m.remote || !this.m.isRunning(id)) return;
+    const full = Number(cfg.readServerCfg(this.serverCfg(id))['fps.limit']) || NORMAL_FPS;
+    await this.m.rcon(id, `fps.limit ${this.resting(id) ? Math.min(QUIET_FPS, full) : full}`);
+  }
+
+  /** True while the server is slowed down because nobody is there. */
+  resting(id) {
+    return Boolean(this.m.remote) && !this.m.players(id).length;
   }
 
   // ---------- plugins ----------
@@ -554,7 +575,7 @@ class RustGame {
     this.closePage(id);
     let { invite } = this.options(id);
     if (!invite || !invite.token) {
-      invite = { enabled: invite ? invite.enabled !== false : true, token: newToken() };
+      invite = { enabled: invite ? invite.enabled !== false : !this.m.remote, token: newToken() };
       await this.setOptions(id, { invite });
     }
     if (!invite.enabled) return null;
@@ -729,8 +750,12 @@ class RustGame {
   }
 
   /** The person at this PC is the host: they connect through "localhost" or this PC's own address. */
-  isThisPc(ip) {
-    return ip === '127.0.0.1' || ip === '::1' || lanAddresses().some((a) => a.address === ip);
+  /** Whether this player is the owner: on this PC, or (when the servers run on another computer) at home with it. */
+  isOwner(id, ip) {
+    if (ip === '127.0.0.1' || ip === '::1' || lanAddresses().some((a) => a.address === ip)) return true;
+    // Some routers show everybody from outside as the router itself, so that address proves nothing.
+    const { gateway } = (this.connections.get(id) || {}).state || {};
+    return this.m.remote && ip !== gateway && isNeighbour(ip);
   }
 
   isAllowed(id, steamId) {
@@ -743,7 +768,7 @@ class RustGame {
       const connection = this.connections.get(id);
       if (connection && connection.confirm(player.ip)) await this.setOptions(id, { confirmedIp: connection.confirmedIp });
     }
-    if (player.ip && this.isThisPc(player.ip)) await this.welcomeHost(id, player);
+    if (player.ip && this.isOwner(id, player.ip)) await this.welcomeHost(id, player);
     if (!this.isAllowed(id, player.steamId)) {
       if (!this.usedInvite(id, player.ip)) return this.turnAway(id, player);
       await this.addFriend(id, player, 'opened your invite link and is now on your friends list.');
@@ -753,7 +778,7 @@ class RustGame {
     if (refused && refused.delete(player.steamId)) this.m.emit('whitelist', id, this.whitelistStatus(id));
   }
 
-  /** First time the host joins from this PC: put them on the list, and make them admin if nobody is yet. */
+  /** First time the owner joins: put them on the list, and make them admin if nobody is yet. */
   async welcomeHost(id, { steamId, name }) {
     const options = this.options(id);
     if (options.host) return;
@@ -762,7 +787,7 @@ class RustGame {
     await this.pushCompanion(id);
     if (!cfg.readUsers(this.cfgDir(id)).some((u) => u.group === 'owner')) {
       await this.m.rcon(id, `ownerid ${steamId} ${cfg.quote(name, 60)} "EZ Host"`);
-      this.m.emit('console', id, { text: `${name} is playing on this PC, so they are now this server's admin. Reconnect once for it to work.`, stream: 'system' });
+      this.m.emit('console', id, { text: `${name} is playing ${this.m.remote ? 'from your home network' : 'on this PC'}, so they are now this server's admin. Reconnect once for it to work.`, stream: 'system' });
     }
     this.m.emit('whitelist', id, this.whitelistStatus(id));
   }
@@ -1082,11 +1107,14 @@ class RustGame {
       rust: true,
       checks: rustAdvice({
         totalMb: Math.round(os.totalmem() / 1048576),
+        // On a computer that only serves, what counts is what its other programs leave over.
+        freeMb: this.m.remote ? freeMemoryMb() : null,
+        running: this.m.isRunning(id),
         serverMb: memoryForMap(worldSize),
         worldSize: Number(worldSize),
         players: Number(maxPlayers) || 10,
         fpsLimit: Number(limit ? limit.value : 240),
-        fps: Number.isFinite(now.Framerate) && now.Uptime > 120 ? Math.round(now.Framerate) : null,
+        fps: Number.isFinite(now.Framerate) && now.Uptime > 120 && !this.resting(id) ? Math.round(now.Framerate) : null,
         entities: Number.isFinite(now.EntityCount) ? now.EntityCount : null,
         uptimeSeconds: Number(now.Uptime) || 0,
         freeDiskGb: await this.freeDiskGb(),

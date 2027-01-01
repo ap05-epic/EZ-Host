@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'" />
+  <title>EZ Host · sign in</title>
+  <link rel="stylesheet" href="/styles.css" />
+  <link rel="stylesheet" href="/cyberpunk.css" />
+  <link rel="stylesheet" href="/hud.css" />
+  <link rel="stylesheet" href="/host/sign-in.css" />
+  <script src="/theme-boot.js"></script>
+</head>
+<body class="sign-in">
+  <main class="card">
+    <img src="/icon.svg" alt="" width="56" height="56" />
+    <h1 id="where">EZ Host</h1>
+    <p id="busy" class="muted" hidden>Signing you in…</p>
+    <form id="form">
+      <label for="password">Password</label>
+      <input id="password" name="password" type="password" autocomplete="current-password" required maxlength="128" />
+      <details>
+        <summary>I have a co-host account</summary>
+        <label for="username">Username</label>
+        <input id="username" name="username" autocomplete="username" maxlength="24" />
+        <label for="authenticator">Authenticator code, if you use one</label>
+        <input id="authenticator" name="authenticator" inputmode="numeric" autocomplete="one-time-code" maxlength="6" />
+      </details>
+      <p id="error" class="error-text" role="alert"></p>
+      <button class="btn btn-primary btn-block" type="submit">Sign in</button>
+    </form>
+  </main>
+  <script src="/host/sign-in.js"></script>
+</body>
+</html>

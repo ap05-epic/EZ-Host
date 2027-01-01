@@ -25,9 +25,10 @@ function verifyValveSignature(exe) {
   );
 }
 
-/** SteamCMD for Linux, used to test the engine against a real server (the app itself is for Windows). */
+/** SteamCMD for Linux. It is a 32-bit program, so it needs two small system packages. */
 async function ensureSteamCmdLinux(dir, log) {
   const script = path.join(dir, 'steamcmd.sh');
+  if (!fs.existsSync('/lib/ld-linux.so.2')) throw new Error('SteamCMD needs two system packages. Install them with: sudo apt install lib32gcc-s1 lib32stdc++6');
   if (fs.existsSync(script)) return script;
   await fsp.mkdir(dir, { recursive: true });
   log('Downloading SteamCMD (Valve\'s tool for installing game servers)...');
@@ -38,10 +39,10 @@ async function ensureSteamCmdLinux(dir, log) {
   return script;
 }
 
-/** Download SteamCMD into `dir` the first time. Returns the path to steamcmd.exe. */
-async function ensureSteamCmd(dir, log = () => {}, { game = 'Project Zomboid', linux = false } = {}) {
-  if (linux && process.platform === 'linux') return ensureSteamCmdLinux(dir, log);
-  if (process.platform !== 'win32') throw new Error(`Hosting ${game} is only supported on Windows for now`);
+/** Download SteamCMD into `dir` the first time. Returns the path to the program. */
+async function ensureSteamCmd(dir, log = () => {}) {
+  if (process.platform === 'linux') return ensureSteamCmdLinux(dir, log);
+  if (process.platform !== 'win32') throw new Error('Steam game servers run on Windows and Linux only');
   const exe = path.join(dir, 'steamcmd.exe');
   if (fs.existsSync(exe)) return exe;
   await fsp.mkdir(dir, { recursive: true });

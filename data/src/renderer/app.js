@@ -4,7 +4,7 @@ const $ = (id) => document.getElementById(id);
 const state = {
   servers: [],
   selectedId: null,
-  source: 'profiles', // which "where do mods come from" tab is open
+  source: REMOTE ? 'modrinth' : 'profiles', // which "where do mods come from" tab is open
   pending: null, // what the details step will create: { kind: 'modrinth'|'profile', ... }
   profiles: null,
   totalMemoryMb: 8192,
@@ -154,11 +154,11 @@ function setupRamSlider(input, label, value, hint) {
       hint.textContent =
         state.game === 'zomboid'
           ? mb < 4096 ? 'Fine for a few friends with few mods. Lots of mods need more.'
-            : mb > state.totalMemoryMb * 0.6 ? `This PC has ${formatMb(state.totalMemoryMb)}. Leave some for Windows and Project Zomboid itself.`
-            : `Good for most Zomboid servers. This PC has ${formatMb(state.totalMemoryMb)} in total.`
+            : mb > state.totalMemoryMb * 0.6 ? `${PLACE_START} has ${formatMb(state.totalMemoryMb)}. Leave some for ${REMOTE ? 'everything else that runs there' : 'Windows and Project Zomboid itself'}.`
+            : `Good for most Zomboid servers. ${PLACE_START} has ${formatMb(state.totalMemoryMb)} in total.`
         : mb < 4096 ? 'Fine for small packs. Big modpacks may run out of memory.'
-        : mb > state.totalMemoryMb * 0.6 ? `This PC has ${formatMb(state.totalMemoryMb)}. Leave some for Windows and Minecraft itself.`
-        : `Good for most modpacks. This PC has ${formatMb(state.totalMemoryMb)} in total.`;
+        : mb > state.totalMemoryMb * 0.6 ? `${PLACE_START} has ${formatMb(state.totalMemoryMb)}. Leave some for ${REMOTE ? 'everything else that runs there' : 'Windows and Minecraft itself'}.`
+        : `Good for most modpacks. ${PLACE_START} has ${formatMb(state.totalMemoryMb)} in total.`;
     }
   };
   input.oninput = update;
@@ -215,7 +215,7 @@ const GAME_TEXT = {
   minecraft: {
     button: '+ New Minecraft server',
     title: 'Host a modded Minecraft server',
-    text: 'Pick a modpack or one of your CurseForge profiles. EZ Host installs everything it needs, runs the server on this PC, and gives you an address your friends can join from anywhere.',
+    text: 'Pick a modpack or one of your CurseForge profiles. EZ Host installs everything it needs, runs the server, and gives you an address your friends can join from anywhere.',
   },
   zomboid: {
     button: '+ New Zomboid server',
@@ -225,7 +225,7 @@ const GAME_TEXT = {
   rust: {
     button: '+ New Rust server',
     title: 'Host a Rust server',
-    text: 'Make a private island for you and your friends, with your own map and rules. It runs on this PC for free, and the app helps your router let your friends in.',
+    text: `Make a private island for you and your friends, with your own map and rules. It runs on ${PLACE} for free, and the app helps your router let your friends in.`,
   },
 };
 /** The picture for games without their own server icon. */
@@ -1062,7 +1062,7 @@ function renderStartup(id) {
   const seconds = Math.max(0, Math.floor((Date.now() - (info.startedAt || Date.now())) / 1000));
   elapsed.textContent = `${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}`;
   $('startup-guidance').textContent = isRust()
-    ? (seconds >= 900 ? 'This is taking longer than usual. Check Console for errors.' : 'You can keep using this PC. Friends can join once it says Running.')
+    ? (seconds >= 900 ? 'This is taking longer than usual. Check Console for errors.' : `${REMOTE ? 'You can close this window; it keeps going.' : 'You can keep using this PC.'} Friends can join once it says Running.`)
     : seconds >= 300
     ? 'This is taking a while. Check Console for errors or a stalled download; the elapsed time and current phase are shown above.'
     : zb ? 'With many Workshop mods this can take several minutes. Check Console for details.'
@@ -1118,7 +1118,7 @@ async function loadShare(id) {
   const info = await attempt(() => api.joinInfo(id));
   if (!info || id !== state.selectedId) return;
   state.join[id] = info;
-  const rows = [['On this PC', info.local], ...info.lan.map((l) => ['Same Wi-Fi / home network', l.address])];
+  const rows = [...(REMOTE ? [] : [['On this PC', info.local]]), ...info.lan.map((l) => ['Same Wi-Fi / home network', l.address])];
   $('lan-addresses').replaceChildren(
     ...rows.map(([who, address]) => el('div', { class: 'address' }, el('span', { class: 'who' }, who), el('code', {}, address), copyButton(address)))
   );
@@ -1205,7 +1205,7 @@ function renderOnlineBox() {
   $('online-box').replaceChildren(content);
 
   $('playit-settings-text').textContent = p.linked
-    ? 'This PC is linked to playit.gg. Disconnecting removes the link from this PC only.'
+    ? `${PLACE_START} is linked to playit.gg. Disconnecting removes the link from here only.`
     : 'Not connected.';
   $('playit-unlink').disabled = !p.linked;
 }
@@ -2467,7 +2467,7 @@ async function deleteServer(s) {
     toast('Stop the server before deleting it.', true);
     return;
   }
-  if (!(await confirmDialog("Its world, mods, and settings will be permanently removed from this PC. This can't be undone.", {
+  if (!(await confirmDialog("Its world, mods, and settings will be permanently removed. This can't be undone.", {
     title: `Delete "${s.name}"?`, confirmText: 'Delete server',
   }))) return;
   if (await attempt(async () => (await api.deleteServer(s.id), true))) {
@@ -2651,7 +2651,7 @@ async function loadPerformance() {
   // Memory
   const memRow = el('div', { class: 'row wrap' },
     el('span', {}, `Memory: ${formatMb(a.memoryMb)}`),
-    el('span', { class: 'muted small' }, `Suggested for ${a.modCount} mods on this PC (${formatMb(a.systemMemoryMb)}): ${formatMb(a.recommendedMemoryMb)}`));
+    el('span', { class: 'muted small' }, `Suggested for ${a.modCount} mods on ${PLACE} (${formatMb(a.systemMemoryMb)}): ${formatMb(a.recommendedMemoryMb)}`));
   if (Math.abs(a.memoryMb - a.recommendedMemoryMb) >= 1024) {
     const b = el('button', { class: 'btn', type: 'button' }, `Use ${formatMb(a.recommendedMemoryMb)}`);
     b.onclick = async () => {
@@ -2732,7 +2732,7 @@ async function updateMetrics() {
     [GAME_GLYPH[current()?.game] ? 'Server memory' : 'Java memory', m.memoryUsedMb == null ? '—' : `${formatMb(m.memoryUsedMb)}${isRust() ? '' : ` / ${formatMb(current()?.memoryMb || 0)}`}`],
     ['Host memory', `${formatMb(m.systemMemoryUsedMb)} / ${formatMb(m.systemMemoryMb)}`],
     ['Players', `${m.playerCount} / ${m.maxPlayers || '—'}`],
-    isRust() ? ['Server speed', m.fps == null ? '—' : `${m.fps} FPS`] : ['Tick rate', m.tps == null ? 'Unavailable' : `${m.tps.toFixed(1)} TPS${m.msPerTick != null ? ` · ${m.msPerTick} ms per tick` : ''}`],
+    isRust() ? ['Server speed', m.fps == null ? '—' : m.resting ? 'Resting, nobody is online' : `${m.fps} FPS`] : ['Tick rate', m.tps == null ? 'Unavailable' : `${m.tps.toFixed(1)} TPS${m.msPerTick != null ? ` · ${m.msPerTick} ms per tick` : ''}`],
     ['Server files', `${formatBytes(m.diskBytes)}${m.diskScanLimited ? '+' : ''}`],
   ].filter(([label]) => !(current()?.game === 'zomboid' && label === 'Tick rate'));
   $('metrics-grid').replaceChildren(...rows.map(([label, value], index) => {
@@ -2775,8 +2775,8 @@ async function loadCohostUi() {
   state.auth = (await attempt(() => api.cohostStatus())) || state.auth;
   $('auth-current').textContent = state.auth.host ? 'Signed in as host' : `Signed in as ${state.auth.username}`;
   $('cohost-owner-tools').classList.toggle('hidden', !state.auth.host);
-  $('cohost-logout').classList.toggle('hidden', state.auth.host);
-  $('cohost-login-form').classList.toggle('hidden', !state.auth.host);
+  $('cohost-logout').classList.toggle('hidden', state.auth.host && !REMOTE);
+  $('cohost-login-form').classList.toggle('hidden', !state.auth.host || REMOTE);
   for (const id of ['status-lan', 'live-status-start', 'live-status-stop', 'live-status-open', 'live-status-copy']) $(id).classList.toggle('hidden', !hasPermission('settings'));
   $('disk-warning-limit').parentElement.classList.toggle('hidden', !hasPermission('settings'));
   $('disk-warning-save').classList.toggle('hidden', !hasPermission('settings'));
@@ -3656,8 +3656,8 @@ function cancelAppSettings() {
 const TOUR = [
   { title: 'Welcome to EZ Host', text: 'This quick tour shows where everything is. It takes about a minute, and you can skip it any time.' },
   { target: '.game-switch', title: 'Pick a game', text: 'Minecraft, Project Zomboid and Rust each have their own section with their own servers. Switch between them here.' },
-  { target: '#new-server-btn', title: 'Make a server', text: 'Start here. For Minecraft, pick a profile you already play, a Modrinth modpack or plain Minecraft. For Zomboid, pick a world preset and your Workshop mods. For Rust, pick a map size and rules. Everything installs by itself.' },
-  { target: '#server-list', title: 'Your servers', text: 'Every server you make shows up here. Click one to open it. Right-click for quick actions: rename, settings, open its folder, or delete it.' },
+  { target: '#new-server-btn', title: 'Make a server', text: 'Start here. For Minecraft, pick a modpack, a profile you already play, or plain Minecraft. For Zomboid, pick a world preset and your Workshop mods. For Rust, pick a map size and rules. Everything installs by itself.' },
+  { target: '#server-list', title: 'Your servers', text: 'Every server you make shows up here. Click one to open it. Right-click for quick actions, such as rename, settings or delete.' },
   { target: '#status-card', title: 'Start and stop', text: 'The big button starts or stops the server. The bar shows how far startup has got, and this card tells you in plain words if anything goes wrong.', needsServer: true },
   { target: '#share-card', title: 'Let friends join', text: 'Connect playit.gg once and each server gets its own online address. Copy it and send it to your friends; they paste it into Multiplayer, Add Server. For Rust, copy the invite link instead: friends open it and press Join.', needsServer: true },
   { target: '.tabs', title: 'Everything else', text: 'Players: who can join, OP, inventories. Mods: turn mods on or off and see problems. Map or World: see who is where, live. Tools: performance tips and live health. Settings: this server\'s options and icon.', needsServer: true },

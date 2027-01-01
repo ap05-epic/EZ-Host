@@ -16,9 +16,15 @@ const { EventEmitter } = require('events');
 const { download, USER_AGENT } = require('./http');
 
 const API = 'https://api.playit.gg';
-// Pinned release of the official agent. Its Windows build is signed by playit's publisher.
+// Pinned release of the official agent. Its Windows build is signed by playit's
+// publisher; the Linux build has no signature, so its checksum is pinned here.
 const AGENT_VERSION = 'v1.0.10';
-const AGENT_URL = `https://github.com/playit-cloud/playit-agent/releases/download/${AGENT_VERSION}/playit-windows-x86_64-signed.exe`;
+const AGENT_RELEASE = `https://github.com/playit-cloud/playit-agent/releases/download/${AGENT_VERSION}`;
+const AGENTS = {
+  win32: { url: `${AGENT_RELEASE}/playit-windows-x86_64-signed.exe`, file: 'playit.exe' },
+  linux: { url: `${AGENT_RELEASE}/playit-linux-amd64`, file: 'playit', sha256: '2df7d9f10227ab312b1ad341853db4e8a8243df5cfcdbae58713a4271711c339' },
+};
+const AGENT = process.platform === 'win32' || process.arch === 'x64' ? AGENTS[process.platform] : undefined;
 const AGENT_PUBLISHER = 'Developed Methods LLC';
 const TUNNEL_NAME = 'EZ Host';
 
@@ -70,7 +76,7 @@ class Playit extends EventEmitter {
     super();
     this.dir = path.join(dataRoot, 'playit');
     this.secretFile = path.join(this.dir, 'secret.txt');
-    this.agentExe = path.join(this.dir, AGENT_VERSION, 'playit.exe');
+    this.agentExe = path.join(this.dir, AGENT_VERSION, AGENT ? AGENT.file : 'playit');
     this.child = null;
     this.linking = null;
     this.state = { state: this.isLinked() ? 'stopped' : 'unlinked', message: '' };
@@ -146,13 +152,14 @@ class Playit extends EventEmitter {
   }
 
   async ensureAgent(log = () => {}) {
-    if (process.platform !== 'win32') throw new PlayitError('The built-in playit.gg tunnel only supports Windows for now');
+    if (!AGENT) throw new PlayitError('The built-in playit.gg tunnel does not run on this kind of computer');
     if (fs.existsSync(this.agentExe)) return this.agentExe;
     log(`Downloading the playit.gg agent ${AGENT_VERSION}...`);
     const tmp = `${this.agentExe}.download`;
-    await download(AGENT_URL, tmp);
+    await download(AGENT.url, tmp, { hashes: { sha256: AGENT.sha256 } });
     try {
       await verifySignature(tmp);
+      await fsp.chmod(tmp, 0o755);
     } catch (err) {
       await fsp.rm(tmp, { force: true });
       throw err;
@@ -251,7 +258,8 @@ class Playit extends EventEmitter {
     const exe = await this.ensureAgent(log);
     if (this.child) return;
     await fsp.mkdir(this.dir, { recursive: true });
-    const child = spawn(exe, ['--secret-path', this.secretFile, '--socket-path', '\\\\.\\pipe\\self-host-mc-playit'], {
+    const socket = process.platform === 'win32' ? '\\\\.\\pipe\\self-host-mc-playit' : path.join(this.dir, 'agent.sock');
+    const child = spawn(exe, ['--secret-path', this.secretFile, '--socket-path', socket], {
       windowsHide: true,
       cwd: this.dir,
     });

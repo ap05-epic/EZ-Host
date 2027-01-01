@@ -11,6 +11,8 @@ const { execFile } = require('child_process');
 
 const { dataPaths } = require('./paths');
 const { download, getJson } = require('./http');
+const { lanAddresses } = require('./network');
+const { freeMemoryMb } = require('./memory');
 const modrinth = require('./modrinth');
 const { installMrpack } = require('./mrpack');
 const { requiredJavaVersion, listReleases } = require('./minecraft');
@@ -222,13 +224,13 @@ class ServerManager extends EventEmitter {
       const snapshot = await new Promise((resolve) => {
         const command = process.platform === 'win32'
           ? `$p=Get-Process -Id ${pid} -ErrorAction SilentlyContinue; if($p){[pscustomobject]@{cpu=$p.CPU; memory=$p.WorkingSet64}|ConvertTo-Json -Compress}`
-          : `ps -o %cpu=,rss= -p ${pid}`;
+          : `ps -o cputimes=,rss= -p ${pid}`;
         const exe = process.platform === 'win32' ? 'powershell.exe' : 'sh';
         const args = process.platform === 'win32' ? ['-NoProfile', '-NonInteractive', '-Command', command] : ['-c', command];
         execFile(exe, args, { windowsHide: true, timeout: 2500, maxBuffer: 4096 }, (_err, stdout) => {
           try {
             if (process.platform === 'win32') resolve(JSON.parse(stdout));
-            else { const [cpu, rss] = stdout.trim().split(/\s+/).map(Number); resolve(Number.isFinite(rss) ? { cpu: cpu / 100, memory: rss * 1024 } : null); }
+            else { const [cpu, rss] = stdout.trim().split(/\s+/).map(Number); resolve(Number.isFinite(rss) ? { cpu, memory: rss * 1024 } : null); }
           } catch { resolve(null); }
         });
       });
@@ -275,6 +277,7 @@ class ServerManager extends EventEmitter {
       diskScanLimited: visited >= 100000, tps: this.lastTps.get(id) ?? null,
       msPerTick: this.lastMspt ? this.lastMspt.get(id) ?? null : null,
       fps: rust && this.isRunning(id) ? await this.rust.framerate(id) : null,
+      resting: rust && this.isRunning(id) && this.rust.resting(id),
     };
   }
 
@@ -646,15 +649,7 @@ class ServerManager extends EventEmitter {
     const minecraft = this.gameOf(id) === 'minecraft';
     const props = minecraft ? this.readProperties(id) : {};
     const port = minecraft ? Number(props['server-port']) || 25565 : Number(this.readConfig(id).port);
-    const lan = [];
-    for (const [name, addrs] of Object.entries(os.networkInterfaces())) {
-      for (const a of addrs || []) {
-        if (a.family !== 'IPv4' || a.internal) continue;
-        // Skip virtual adapters (WSL, Hyper-V, VirtualBox, VPNs) that friends cannot reach.
-        if (/vEthernet|WSL|VirtualBox|VMware|Hyper-V|Loopback|Tailscale|ZeroTier/i.test(name)) continue;
-        lan.push({ adapter: name, address: `${a.address}:${port}` });
-      }
-    }
+    const lan = lanAddresses().map(({ adapter, address }) => ({ adapter, address: `${address}:${port}` }));
     return { port, local: `localhost:${port}`, lan };
   }
 
@@ -667,8 +662,30 @@ class ServerManager extends EventEmitter {
     return this.updateConfig(id, { eulaAccepted: true });
   }
 
+  /** About how much memory a server takes once it runs, in MB. */
+  memoryNeed(id) {
+    const { game, memoryMb } = this.readConfig(id);
+    // Java needs some room next to the amount it gives the game.
+    return (Number(memoryMb) || 2048) + ({ rust: 0, zomboid: 1024 }[game] ?? 512);
+  }
+
+  /**
+   * On a computer that also does other work (the Linux host), do not start a
+   * server that cannot fit: it would slow down or stop everything else there.
+   */
+  requireFreeMemory(id) {
+    if (!this.remote) return;
+    const need = this.memoryNeed(id);
+    const free = freeMemoryMb();
+    if (free >= need + 512) return;
+    const gb = (mb) => `${(mb / 1024).toFixed(1)} GB`;
+    const others = this.list().filter((s) => s.id !== id && this.isRunning(s.id)).map((s) => s.name);
+    throw new Error(`${this.readConfig(id).name} needs about ${gb(need)} of memory and only ${gb(free)} is free. ${others.length ? `Stop ${others.join(' or ')} first` : 'Close something else on that computer'}, or ${this.isRust(id) ? 'pick a smaller map' : 'give it less memory in Settings'}.`);
+  }
+
   async start(id, { automatic = false } = {}) {
     const config = this.readConfig(id);
+    if (!this.isRunning(id) && !this.startupStates.has(id)) this.requireFreeMemory(id);
     if (config.game === 'zomboid') return this.startZomboid(id, { automatic });
     if (config.game === 'rust') return this.startRust(id, { automatic });
     if (this.installing.has(id)) throw new Error('Server is still installing');

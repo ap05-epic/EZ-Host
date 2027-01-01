@@ -59,6 +59,7 @@ The release also has an **`EZ-Host-portable-<version>.zip`**. Unzip it anywhere 
 - **Players at a glance.** See who's online, where they are on the map, and edit them: give items (type any part of a name), heal, teleport, ban and more.
 - **It tells you what's wrong.** Startup progress, plain-language errors, and automatic retries for things like Steam hiccups.
 - **Backups and schedules.** Restore points, scheduled restarts with in-game warnings, and an automatic restart when a Zomboid Workshop mod updates.
+- **Runs on a home server too.** Put the servers on an old laptop or NAS with Linux and control them from this app (see [Run it on a Linux server](#run-it-on-a-linux-server)).
 - **Make it yours.** Choose the HUD, Neon or Classic theme, then pick the accent colour, panel style, background, spacing and status strip.
 
 <p align="center">
@@ -91,16 +92,51 @@ Rust doesn't work through playit.gg. Steam checks that players connect to the sa
 
 Plan for about 4.5 to 7 GB of memory for the server, depending on the map, on top of what the game uses. An SSD helps a lot. Rust's big monthly update usually starts a new map, and you and your friends need the same version of the game.
 
+## Run it on a Linux server
+
+The servers can run on another computer, such as an old laptop or a home server without a screen, while you control them from your own PC. Your PC can then be off while friends play.
+
+You need a 64-bit Intel or AMD computer with Ubuntu, Debian or a relative, and SSH to it. Rust needs about 5 GB of free memory there, Zomboid and modded Minecraft about the same.
+
+1. Copy `ez-host-linux-x64-<version>.tar.gz` to that computer and run there:
+
+   ```bash
+   tar -xzf ez-host-linux-x64-<version>.tar.gz
+   cd ez-host-linux-x64-<version>
+   sudo ./install.sh
+   ```
+
+2. In EZ Host on your PC, press **Another computer** and type the address you use for SSH, such as `anna@192.168.1.20`. It uses the SSH key your PC already has, so connecting with `ssh` has to work without a password first.
+
+All three games work the same way as on Windows, and servers that were running start again after the computer restarts. What makes no sense without a screen is left out (opening folders, SFTP, the Windows firewall, the live status page). Rust runs slowly while nobody is online, which takes less than half the processor time, and a server isn't started when it doesn't fit in the memory that is free.
+
+**What it opens.** Nothing, by itself. The control page only listens on that computer, and the app reaches it through SSH. To use it from a browser or phone on a private network, set `EZHOST_LISTEN=tailscale` in `/etc/ez-host.conf`, choose a password with `sudo ez-host password`, and restart it with `sudo systemctl restart ez-host`. Don't forward the control page's port (27800) on your router.
+
+**What it can touch.** It runs as its own user `ezhost`, without any administrator rights, and can only write to `/var/lib/ez-host`. Home folders and the drives under `/mnt`, `/media` and `/srv` are hidden from it, so a bad mod or plugin can't read your files. It may use at most 60 % of the memory, and other programs go first when the computer is busy. Like any program, a mod can still use the network.
+
+**How friends join.** Minecraft and Zomboid work through playit.gg, without touching the router. For Rust, forward its UDP port (28015 for the first server) to that computer, or let the friend join over a private network such as [Tailscale](https://tailscale.com/kb/1084/sharing). The invite page is off at first, because it needs the same port for TCP as well.
+
+A friend can help run things: make a co-host account on the **Tools** tab and tick what they may do.
+
+| Command | What it does |
+|---|---|
+| `ez-host status` | What is running, and how many are online |
+| `ez-host start <server>`, `ez-host stop <server>` | Start a server, or save and stop it |
+| `ez-host link` | A link that signs you in once, for two minutes |
+| `sudo ez-host uninstall` | Remove EZ Host. Worlds and backups stay in `/var/lib/ez-host` |
+
+To update, unpack a newer version and run `sudo ./install.sh` again. Running servers are saved, stopped and started again.
+
 ## FAQ
 
 **Is it really free?**
 Yes. EZ Host is free and open source. playit.gg's free plan gives Minecraft and Zomboid servers an address, and Rust needs no extra service. Your friends still need to own the game.
 
 **Does my PC need to stay on?**
-Yes. The server runs on your PC, so friends can play while EZ Host is open and the server is started.
+Yes, unless you put the servers on [another computer](#run-it-on-a-linux-server). Otherwise the server runs on your PC, so friends can play while EZ Host is open and the server is started.
 
 **Where are my servers stored?**
-In `%APPDATA%\self-host-mc\data`. Uninstalling keeps them. The folder kept the app's old name so nothing was lost when it was renamed to EZ Host.
+In `%APPDATA%\self-host-mc\data`, or `/var/lib/ez-host` on a Linux server. Uninstalling keeps them. The folder kept the app's old name so nothing was lost when it was renamed to EZ Host.
 
 **How much memory should I give a server?**
 EZ Host suggests an amount based on how many mods and players you have. A few mods need about 4 GB; big modpacks or Zomboid with hundreds of mods need 8 to 12 GB.
@@ -127,6 +163,14 @@ To build the installer (`data/dist/EZ-Host-Setup-<version>.exe`):
 npm run dist
 ```
 
+To build the Linux version (`data/dist/ez-host-linux-x64-<version>.tar.gz`), on Linux:
+
+```bash
+npm run dist:host
+```
+
+`npm run start:host` runs it straight from the source. Set `EZHOST_DATA` to a test folder and `EZHOST_SOCKET` to a file in it first.
+
 The server engine has no Electron dependency, so you can smoke-test it from the command line:
 
 ```bash
@@ -140,7 +184,10 @@ npm run test:engine
 | `src/engine/` | The server engine (plain Node): Minecraft installs, Java, mod loaders, processes, RCON, playit.gg, backups |
 | `src/games/zomboid/` | Project Zomboid: SteamCMD, server runner, settings, Workshop, map |
 | `src/games/rust/` | Rust: server runner, settings, console connection, router and firewall, invite page, map and plugins. `plugin/EZHost.cs` is the small plugin the app talks to inside the game |
-| `src/main/` | Electron main process and the preload bridge |
+| `src/api/` | Everything the screens can ask for, shared by the Windows app and the Linux host |
+| `src/host/` | The Linux host: the private page, sign-in, and the `ez-host` command |
+| `host/` | Its installer and systemd service |
+| `src/main/` | Electron main process, the preload bridge, and the connection to another computer |
 | `src/renderer/` | The UI (plain HTML, CSS and JS). The look is described in [DESIGN.md](../data/DESIGN.md) |
 | `scripts/` | Smoke tests and the icon renderer |
 
