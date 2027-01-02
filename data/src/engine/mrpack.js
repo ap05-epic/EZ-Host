@@ -7,7 +7,7 @@ const AdmZip = require('adm-zip');
 const { download, fileHash, mapLimit } = require('./http');
 const { safeJoin } = require('./paths');
 const { findClientOnlyFiles } = require('./modrinth');
-const { pruneClientOnlyMods } = require('./mod-metadata');
+const { pruneClientOnlyMods, missingRequirements } = require('./mod-metadata');
 
 // The spec only allows pack files to come from these hosts.
 const ALLOWED_HOSTS = new Set([
@@ -93,12 +93,10 @@ async function installMrpack(mrpackPath, serverDir, { log = () => {}, onProgress
 
   await fsp.mkdir(serverDir, { recursive: true });
 
-  let files = (index.files || []).filter((f) => {
-    const server = f.env && f.env.server;
-    return server !== 'unsupported';
-  });
-  const skipped = (index.files || []).length - files.length;
-  if (skipped) log(`Skipping ${skipped} client-only file(s) marked by the pack`);
+  const notForServers = (f) => Boolean(f.env && f.env.server === 'unsupported');
+  const files = (index.files || []).filter((f) => !notForServers(f));
+  const skipped = (index.files || []).filter(notForServers);
+  if (skipped.length) log(`Skipping ${skipped.length} client-only file(s) marked by the pack`);
 
   // Mods Modrinth knows are client-only but the pack did not mark. They are
   // still downloaded, because another mod may require them; see below.
@@ -110,9 +108,16 @@ async function installMrpack(mrpackPath, serverDir, { log = () => {}, onProgress
   }
   log(`Downloading ${files.length} mod file(s)...`);
 
-  let done = 0;
-  onProgress(0, files.length);
-  await mapLimit(files, 6, async (file) => {
+  const fetchAll = (list) => {
+    let done = 0;
+    onProgress(0, list.length);
+    return mapLimit(list, 6, async (file) => {
+      await fetchFile(file);
+      done++;
+      onProgress(done, list.length);
+    });
+  };
+  const fetchFile = async (file) => {
     const dest = safeJoin(serverDir, file.path);
     const hashes = file.hashes || {};
     if (!(await alreadyHave(dest, hashes))) {
@@ -132,9 +137,8 @@ async function installMrpack(mrpackPath, serverDir, { log = () => {}, onProgress
       }
       if (lastError) throw lastError;
     }
-    done++;
-    onProgress(done, files.length);
-  });
+  };
+  await fetchAll(files);
 
   // Server overrides win over shared overrides, so copy them second.
   const shared = extractFolder(zip, 'overrides', serverDir);
@@ -146,6 +150,15 @@ async function installMrpack(mrpackPath, serverDir, { log = () => {}, onProgress
       .filter((f) => f.hashes && f.hashes.sha1 && clientOnly.has(f.hashes.sha1.toLowerCase()))
       .map((f) => path.basename(f.path))
   );
+  // Some packs also mark a mod as not for servers that another mod cannot start
+  // without. Only then get those as well; the ones nobody needs go again below.
+  const spare = skipped.filter((f) => /^mods\/[^/]+\.jar$/i.test(f.path));
+  const missing = spare.length ? missingRequirements(path.join(serverDir, 'mods')) : [];
+  if (missing.length) {
+    log(`Looking for ${missing.length} required mod(s) among the ones the pack left out...`);
+    await fetchAll(spare);
+    for (const f of spare) flagged.add(path.basename(f.path));
+  }
   const pruned = pruneClientOnlyMods(path.join(serverDir, 'mods'), (fileName) => flagged.has(fileName));
   if (pruned.removed.length) log(`Left out ${pruned.removed.length} client-only mod(s) the server does not need`);
   if (pruned.kept.length) log(`Kept ${pruned.kept.length} client-only mod(s) that other mods require`);

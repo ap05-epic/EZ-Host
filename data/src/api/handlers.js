@@ -28,13 +28,13 @@ const CHANNEL_PERMISSION = {
   'backups:settings': 'backups', 'backups:setSettings': 'backups', 'tasks:list': 'backups', 'tasks:save': 'backups', 'tasks:run': 'backups',
   'servers:activity': 'server', 'servers:metrics': 'server', 'servers:commands': 'tools', 'servers:setCommands': 'tools',
   'servers:setDiskWarning': 'settings',
-  'servers:changeSoftware': 'settings', 'plugins:search': 'tools', 'plugins:install': 'tools', 'modrinth:compareUpdate': 'settings',
+  'servers:changeSoftware': 'settings', 'plugins:search': 'tools', 'plugins:install': 'tools', 'extras:list': 'server', 'extras:addMod': 'settings', 'modrinth:compareUpdate': 'settings',
   'modrinth:update': 'settings', 'servers:installBedrock': 'tools', 'share:export': 'server', 'settings:hostName': 'server', 'items:art': 'players', 'settings:setHostName': 'settings',
   'servers:exportStatusPage': 'server', 'system:copy': 'server', 'system:totalMemoryMb': 'server',
   'settings:notifications': 'settings', 'settings:setNotifications': 'settings',
   'minecraft:versions': 'server',
   'zomboid:localConfigs': 'server', 'servers:createZomboid': 'settings', 'servers:retryZomboidSetup': 'settings', 'zomboid:settings': 'settings', 'zomboid:saveSettings': 'settings',
-  'zomboid:collections': 'server', 'zomboid:previewCollection': 'server', 'zomboid:installCollection': 'settings', 'zomboid:sandbox': 'settings', 'zomboid:items': 'players', 'zomboid:presets': 'server', 'zomboid:applyPreset': 'settings', 'zomboid:vehicles': 'players', 'zomboid:perks': 'players', 'zomboid:mapInfo': 'server', 'zomboid:mapTile': 'server', 'zomboid:positions': 'players', 'zomboid:serverAction': 'tools', 'zomboid:serverOptions': 'settings', 'zomboid:saveServerOptions': 'settings', 'zomboid:saveSandbox': 'settings',
+  'zomboid:collections': 'server', 'zomboid:previewCollection': 'server', 'zomboid:installCollection': 'settings', 'zomboid:suggestions': 'server', 'zomboid:installPicks': 'settings', 'zomboid:sandbox': 'settings', 'zomboid:items': 'players', 'zomboid:presets': 'server', 'zomboid:applyPreset': 'settings', 'zomboid:vehicles': 'players', 'zomboid:perks': 'players', 'zomboid:mapInfo': 'server', 'zomboid:mapTile': 'server', 'zomboid:positions': 'players', 'zomboid:serverAction': 'tools', 'zomboid:serverOptions': 'settings', 'zomboid:saveServerOptions': 'settings', 'zomboid:saveSandbox': 'settings',
   'rust:hostAccounts': 'settings', 'servers:createRust': 'settings', 'servers:retryRustSetup': 'settings', 'rust:joinInfo': 'server', 'rust:recheck': 'server', 'rust:retryPhone': 'server', 'rust:allowFirewall': 'settings',
   'rust:settings': 'settings', 'rust:saveSettings': 'settings', 'rust:newWorld': 'settings', 'rust:items': 'players', 'rust:serverAction': 'tools',
   'rust:plugins': 'server', 'rust:setPlugins': 'settings', 'rust:pluginPicks': 'server', 'rust:pluginSearch': 'server', 'rust:pluginInstall': 'settings', 'rust:pluginEnable': 'settings', 'rust:pluginRemove': 'settings', 'rust:pluginUpdates': 'server', 'rust:pluginUpdate': 'settings', 'rust:pluginSettings': 'settings', 'rust:savePluginSettings': 'settings', 'rust:pluginRights': 'settings', 'rust:setPluginRight': 'settings', 'rust:mapInfo': 'server', 'rust:mapDraw': 'server', 'rust:mapLive': 'players', 'rust:mapAction': 'players', 'rust:vehicles': 'players', 'rust:player': 'players', 'rust:rules': 'settings', 'rust:saveRules': 'settings', 'rust:saveRates': 'settings', 'rust:saveEvents': 'settings', 'rust:applyPreset': 'settings', 'rust:presets': 'server', 'rust:setInvite': 'settings', 'rust:pluginFile': 'settings',
@@ -161,9 +161,14 @@ function createApi({ manager, send, session, desktop }) {
   });
 
   handle('modrinth:search', (query, opts) => modrinth.searchModpacks(query, opts));
+  handle('modrinth:picks', () => manager.modpackPicks());
+  handle('plugins:picks', () => manager.pluginPicks());
+  handle('minecraft:paperVersions', () => manager.paperVersions());
+  handle('extras:list', (id) => manager.extras(id));
+  handle('extras:addMod', (id, slug) => manager.addServerMod(id, slug));
   handle('modrinth:versions', (projectId) => modrinth.getModpackVersions(projectId));
   handle('plugins:search', (query, options) => manager.searchPlugins(query, options));
-  handle('plugins:install', (id, projectId) => manager.installPlugin(id, projectId));
+  handle('plugins:install', (id, projectId, opts) => manager.installPlugin(id, projectId, { backupBefore: !(opts && opts.backup === false) }));
   handle('servers:installBedrock', (id) => manager.installBedrockBridge(id));
 
   handle('servers:list', () => manager.list());
@@ -359,6 +364,8 @@ function createApi({ manager, send, session, desktop }) {
   handle('zomboid:collections', () => manager.zomboid.listCollections());
   handle('zomboid:previewCollection', (link) => manager.zomboid.previewCollection(link));
   handle('zomboid:installCollection', (id, link) => manager.zomboid.installCollection(id, link));
+  handle('zomboid:suggestions', () => manager.zomboid.suggestions());
+  handle('zomboid:installPicks', (id, mods) => manager.zomboid.installPicks(id, mods || []));
   handle('zomboid:sandbox', (id) => manager.zomboid.sandbox(id));
   handle('zomboid:items', (id) => manager.zomboid.items(id));
   handle('zomboid:presets', () => manager.zomboid.presets().map(({ id, name, description }) => ({ id, name, description })));

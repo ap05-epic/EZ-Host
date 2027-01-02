@@ -340,8 +340,9 @@ function openNewServer() {
 async function selectSource(source) {
   state.source = source;
   document.querySelectorAll('.source-tab').forEach((t) => t.classList.toggle('active', t.dataset.source === source));
-  for (const s of ['profiles', 'modrinth', 'file', 'vanilla']) $(`source-${s}`).classList.toggle('hidden', s !== source);
+  for (const s of ['profiles', 'modrinth', 'file', 'vanilla', 'paper']) $(`source-${s}`).classList.toggle('hidden', s !== source);
   if (source === 'profiles') await loadProfiles();
+  if (source === 'paper') Extras.showPlugins();
   if (source === 'modrinth') {
     if (!$('search-results').children.length) search('');
     $('search-input').focus();
@@ -373,6 +374,7 @@ async function loadProfiles(force = false) {
 let searchSeq = 0;
 async function search(query) {
   const seq = ++searchSeq;
+  Extras.showPacks(query);
   $('search-status').textContent = 'Searching…';
   const result = await attempt(() => api.searchModpacks(query, { limit: 30 }));
   if (seq !== searchSeq || !result) return;
@@ -428,7 +430,7 @@ async function chooseModrinthPack(hit) {
   state.pending = { kind: 'modrinth', hit, versions: [] };
   $('version-field').classList.remove('hidden');
   $('mc-version-field').classList.add('hidden');
-  openDetails({ title: hit.title, description: hit.description, iconUrl: hit.iconUrl, name: hit.title, ram: recommendedRam(150) });
+  openDetails({ title: hit.title, description: hit.description, iconUrl: hit.iconUrl, name: hit.title, ram: hit.memoryMb ? Math.min(hit.memoryMb, recommendedRam(300)) : recommendedRam(150) });
   const select = $('pack-version');
   select.replaceChildren(el('option', {}, 'Loading versions…'));
   select.disabled = true;
@@ -442,7 +444,7 @@ async function chooseModrinthPack(hit) {
   }
   select.replaceChildren(
     ...versions.map((v) =>
-      el('option', { value: v.id }, `${v.versionNumber} · Minecraft ${v.gameVersions.join(', ')} · ${v.loaders.map((l) => LOADER_NAMES[l] || l).join(', ')}`)
+      el('option', { value: v.id, selected: v.recommended ? '' : null }, `${v.versionNumber}${v.type && v.type !== 'release' ? ' (test version)' : ''} · Minecraft ${v.gameVersions.join(', ')} · ${v.loaders.map((l) => LOADER_NAMES[l] || l).join(', ')}`)
     )
   );
   select.disabled = false;
@@ -456,21 +458,25 @@ function updateVersionMeta() {
   if (v) $('version-meta').textContent = `Released ${new Date(v.datePublished).toLocaleDateString()} · ${formatMb(Math.max(1, Math.round(v.file.size / 1048576)))} download`;
 }
 
-async function chooseVanilla() {
-  state.pending = { kind: 'vanilla' };
+/** Plain Minecraft on Paper, with the plugins that were ticked. */
+const choosePaper = (plugins) => chooseVanilla({ plugins });
+
+async function chooseVanilla({ plugins = null } = {}) {
+  const pending = { kind: 'vanilla', plugins };
+  state.pending = pending;
   $('version-field').classList.add('hidden');
   $('mc-version-field').classList.remove('hidden');
   openDetails({
-    title: 'Plain Minecraft',
-    description: 'A normal Minecraft server with no mods.',
+    title: plugins ? 'Minecraft with plugins' : 'Plain Minecraft',
+    description: plugins ? `Runs Paper with ${plugins.length} ${plugins.length === 1 ? 'plugin' : 'plugins'}. Friends join with the normal game.` : 'A normal Minecraft server with no mods.',
     name: 'Minecraft',
     ram: Math.min(3072, recommendedRam(0)),
   });
   const select = $('mc-version');
   select.replaceChildren(el('option', {}, 'Loading versions…'));
   select.disabled = true;
-  const versions = await attempt(() => api.minecraftVersions());
-  if (!versions || state.pending.kind !== 'vanilla') return;
+  const versions = await attempt(async () => (plugins ? (await api.paperVersions()).map((id) => ({ id })) : api.minecraftVersions()));
+  if (!versions || state.pending !== pending) return;
   select.replaceChildren(...versions.map((v) => el('option', { value: v.id }, v.id)));
   select.disabled = false;
   const syncName = () => {
@@ -519,6 +525,15 @@ async function openZomboidNew() {
   $('zbnew-ram').oninput = () => { slide(); zbRamSuggestion(); };
   $('zbnew-max').oninput = zbRamSuggestion;
   renderZomboidNew();
+  api.zomboidSuggestions().catch(() => null).then((s) => {
+    if (!s || !state.zbNew) return;
+    const first = s.mods.filter((m) => m.first);
+    state.zbNew.good = [
+      ...(first.length ? [{ id: 'first', title: 'Good first mods', why: `${first.map((m) => m.title).join(', ')}. Tested together on a real server.`, items: first.length, mods: first.map((m) => m.workshopId), preview: null }] : []),
+      ...s.collections,
+    ];
+    renderZomboidNew();
+  });
   state.zbNew.configs = (await attempt(() => api.zomboidLocalConfigs())) || [];
   renderZomboidNew();
   fill($('zbnew-notes'), 'Looking for your Workshop collections on Steam…');
@@ -531,10 +546,10 @@ async function openZomboidNew() {
 function collectionCards(list, selectedId, onPick) {
   return list.map((c) => zbCard({
     title: c.title,
-    sub: [c.source, c.account ? `on ${c.account}` : null].filter(Boolean).join(' '),
-    tags: [`${c.items} items`],
+    sub: c.why || [c.source, c.account ? `on ${c.account}` : null].filter(Boolean).join(' '),
+    tags: [c.items ? `${c.items} ${c.mods ? 'mods' : 'items'}` : null],
     image: c.preview,
-    label: 'Workshop collection',
+    label: c.mods ? 'Our pick' : c.why ? 'Good collection' : 'Workshop collection',
     selected: selectedId === c.id,
     onclick: () => onPick(c),
   }));
@@ -561,7 +576,7 @@ function renderZomboidNew() {
     zbCard({ title: 'Game default', sub: 'Zomboid\'s standard server rules.', glyph: '⚙', label: 'World', selected: !z.preset, onclick: () => { z.preset = null; renderZomboidNew(); } }),
     z.presets.map((p) => zbCard({ title: p.name, sub: p.description || 'One of the game\'s own presets.', glyph: '☣', label: 'World', selected: z.preset === p.id, onclick: () => { z.preset = p.id; renderZomboidNew(); } })));
   const found = z.found ? z.found.collections : [];
-  const list = [...z.extra, ...found.filter((c) => !z.extra.some((x) => x.id === c.id))];
+  const list = [...z.extra, ...(z.good || []), ...found].filter((c, i, all) => all.findIndex((x) => x.id === c.id) === i);
   fill($('zbnew-collections'),
     zbCard({ title: z.copyFrom ? 'Keep its mods' : 'No mods', sub: z.copyFrom ? 'Only the mods the copied server already uses.' : 'Plain Project Zomboid. You can add mods later.', glyph: '∅', label: 'Mods', selected: !z.collection, onclick: () => { z.collection = null; renderZomboidNew(); } }),
     collectionCards(list, z.collection && z.collection.id, (c) => {
@@ -630,7 +645,8 @@ async function createZomboidServer(event) {
     name,
     memoryMb: Number($('zbnew-ram').value),
     copyFrom: z.copyFrom,
-    collectionId: z.collection ? z.collection.id : null,
+    collectionId: z.collection && !z.collection.mods ? z.collection.id : null,
+    mods: z.collection && z.collection.mods ? z.collection.mods : null,
     preset: z.copyFrom ? null : z.preset,
     options: z.copyFrom ? null : {
       Open: !$('zbnew-whitelist').checked,
@@ -903,7 +919,7 @@ async function createServer(event) {
   const common = { name: $('server-name').value.trim(), memoryMb: Number($('server-ram').value) };
   const created = await attempt(() =>
     p.kind === 'profile' ? api.createFromProfile({ ...common, profileId: p.profile.id })
-    : p.kind === 'vanilla' ? api.createVanilla({ ...common, minecraft: $('mc-version').value })
+    : p.kind === 'vanilla' ? api.createVanilla({ ...common, minecraft: $('mc-version').value, plugins: p.plugins })
     : api.createFromModrinth({ ...common, projectId: p.hit.id, versionId: $('pack-version').value })
   );
   if (created) {
@@ -949,7 +965,7 @@ async function openServer(id) {
 function renderServer(s) {
   document.documentElement.dataset.game = s.game || 'minecraft';
   document.querySelector('.tab[data-tab="world"]').textContent = s.game === 'zomboid' || s.game === 'rust' ? 'Map' : 'World';
-  document.querySelector('.tab[data-tab="mods"]').textContent = s.game === 'rust' ? 'Plugins' : 'Mods';
+  document.querySelector('.tab[data-tab="mods"]').textContent = s.game === 'rust' || s.software === 'paper' ? 'Plugins' : 'Mods';
   if (s.startup) state.startup[s.id] = s.startup;
   else if (s.status !== 'starting') delete state.startup[s.id];
   $('srv-name').textContent = s.name;
@@ -957,6 +973,7 @@ function renderServer(s) {
   const parts = [];
   if (s.game === 'zomboid') parts.push('Project Zomboid', s.packName && s.packName !== 'Project Zomboid' ? s.packName : null);
   else if (s.game === 'rust') parts.push('Rust', `map size ${s.rust.worldSize}`, `seed ${s.rust.seed}`);
+  else if (s.software === 'paper') parts.push('With plugins');
   else if (s.loader === 'vanilla') parts.push('No mods');
   else if (s.packName) parts.push(`${s.packName} ${s.packVersion || ''}`.trim());
   if (s.minecraft) parts.push(`Minecraft ${s.minecraft}`);
@@ -2538,6 +2555,7 @@ function switchTab(name) {
   if (name === 'mods' && !rust) {
     loadMods();
     if (current() && current().game === 'zomboid') loadServerCollections();
+    if (!rust) Extras.open(state.selectedId);
   }
   if (name === 'tools') loadPerformance();
   if (name === 'settings') loadServerIcon();
@@ -2617,6 +2635,9 @@ function modRow(m, running) {
 function renderZomboidMods() {
   const data = state.mods;
   const running = data.running;
+  $('mods-title').textContent = 'Mods on this server';
+  $('mods-search').placeholder = 'Search mods';
+  $('mods-running-note').textContent = 'Stop the server to turn mods on or off.';
   $('mods-running-note').classList.toggle('hidden', !running);
   $('mods-count').textContent = `${data.enabledCount} on · ${data.workshopCount} Workshop items in the download list`;
   const toggle = (mod) => {
@@ -2648,7 +2669,7 @@ function renderZomboidMods() {
     .filter((i) => i.mods.length)
     .sort((a, b) => b.mods.some((m) => m.enabled) - a.mods.some((m) => m.enabled) || a.title.localeCompare(b.title));
   fill($('mods-list'),
-    data.items.length ? null : el('li', { class: 'muted' }, 'No Project Zomboid Workshop mods found in your Steam downloads. Subscribe to mods in the Steam Workshop and they appear here.'),
+    data.items.length ? null : el('li', { class: 'muted' }, 'No mods yet. Pick some below, or add a collection above.'),
     items.slice(0, 300).map((i) => el('li', { class: 'zb-item' },
       el('div', { class: 'zb-item-title' }, i.title, el('span', { class: 'badge' }, `Workshop ${i.workshopId}`)),
       el('ul', { class: 'mod-list' }, i.mods.map(modRowZ)))));
@@ -2659,6 +2680,10 @@ function renderMods() {
   const data = state.mods;
   if (!data) return;
   const running = data.running;
+  const what = data.plugins ? 'plugins' : 'mods';
+  $('mods-title').textContent = data.plugins ? 'Plugins on this server' : 'Mods on this server';
+  $('mods-search').placeholder = `Search ${what}`;
+  $('mods-running-note').textContent = `Stop the server to turn ${what} on or off.`;
   $('mods-running-note').classList.toggle('hidden', !running);
   const problems = data.mods.filter((m) => m.issue || (m.clientOnly && m.enabled));
   $('mods-problems').classList.toggle('hidden', !problems.length);
@@ -2671,7 +2696,7 @@ function renderMods() {
     (!q || m.name.toLowerCase().includes(q) || m.fileName.toLowerCase().includes(q)) &&
     (filter === 'all' || (filter === 'on' && m.enabled) || (filter === 'off' && !m.enabled) || (filter === 'client' && m.clientOnly)));
   fill($('mods-list'),
-    data.mods.length ? null : el('li', { class: 'muted' }, data.loader === 'vanilla' ? 'Plain Minecraft servers have no mods.' : 'No mods yet.'),
+    data.mods.length ? null : el('li', { class: 'muted' }, data.plugins ? 'No plugins yet. Pick some below.' : data.loader === 'vanilla' ? 'Plain Minecraft servers have no mods.' : 'No mods yet.'),
     data.mods.length && !shown.length ? el('li', { class: 'muted' }, 'No mods match.') : null,
     shown.slice(0, 600).map((m) => modRow(m, running)));
 }
@@ -2826,7 +2851,7 @@ async function loadCohostUi() {
     const permission = tabPermissions[button.dataset.tab];
     button.classList.toggle('hidden', Boolean(permission && !hasPermission(permission)));
   }
-  for (const [id, permission] of [['metrics-card', 'server'], ['software-card', 'settings'], ['pack-update-card', 'settings'], ['plugin-card', 'tools'], ['bedrock-card', 'tools'], ['tool-share-card', 'server'], ['notification-card', 'settings'], ['command-card', 'tools'], ['activity-card', 'server'], ['sftp-card', 'settings']]) {
+  for (const [id, permission] of [['metrics-card', 'server'], ['software-card', 'settings'], ['pack-update-card', 'settings'], ['bedrock-card', 'tools'], ['tool-share-card', 'server'], ['notification-card', 'settings'], ['command-card', 'tools'], ['activity-card', 'server'], ['sftp-card', 'settings']]) {
     $(id).classList.toggle('hidden', !hasPermission(permission));
   }
   if (state.auth.host) {
@@ -2943,23 +2968,6 @@ function renderLiveStatus() {
   if (info.otherServer) { $('live-status-details').textContent = `Live page is currently serving ${info.serverName}. Stop it first to switch servers.`; return; }
   const addresses = info.addresses.map((address) => `http://${address}:${info.port}/`);
   $('live-status-details').textContent = `Live page: ${addresses.join(' · ')}${info.lanAccess ? ' · LAN enabled' : ' · this PC only'}`;
-}
-
-async function searchPlugins() {
-  const result = await attempt(() => api.searchPlugins($('plugin-search').value.trim(), { gameVersion: current()?.minecraft }));
-  const root = $('plugin-results');
-  root.replaceChildren();
-  if (!result || !result.hits.length) { root.append(el('p', { class: 'muted small' }, 'No compatible plugins found.')); return; }
-  for (const plugin of result.hits) {
-    const row = el('div', { class: 'tool-row' });
-    const info = el('div', { class: 'tool-info' }, el('strong', {}, plugin.title), el('span', { class: 'muted small' }, `${plugin.author} · ${formatCount(plugin.downloads)} downloads · ${plugin.description || ''}`));
-    const install = el('button', { class: 'btn btn-primary', type: 'button' }, 'Install');
-    install.onclick = async () => {
-      const installed = await attempt(() => api.installPlugin(state.selectedId, plugin.id));
-      if (installed) toast(`${installed.filename} installed${installed.needsRestart ? '; restart the server to load it' : ''}.`);
-    };
-    row.append(info, install); root.append(row);
-  }
 }
 
 async function loadFriends() {
@@ -3334,7 +3342,6 @@ function wire() {
     $('software-status').textContent = result ? `Ready to start on ${software} ${minecraft}.` : '';
     if (result) { toast('Server software switched.'); await refreshServers(); await loadTools(); }
   };
-  $('plugin-search-form').onsubmit = (e) => { e.preventDefault(); searchPlugins(); };
   $('pack-update-check').onclick = async () => {
     $('pack-update-check').disabled = true;
     const diff = await attempt(() => api.comparePackUpdate(state.selectedId));
@@ -3461,7 +3468,8 @@ function wire() {
     const s = current();
     if (s) deleteServer(s);
   };
-  $('vanilla-continue').onclick = chooseVanilla;
+  $('vanilla-continue').onclick = () => chooseVanilla();
+  Extras.wire();
   $('host-cancel').onclick = () => $('host-modal').classList.add('hidden');
   $('host-form').onsubmit = async (e) => {
     e.preventDefault();

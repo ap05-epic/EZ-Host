@@ -196,6 +196,7 @@ module.exports = {
   steamAccounts,
   listCollections,
   collectionItems,
+  collectionChildren,
   itemDetails,
   parseCollectionLink,
   downloadItems,

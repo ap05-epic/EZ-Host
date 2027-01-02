@@ -40,7 +40,8 @@ async function searchModpacks(query = '', { limit = 20, offset = 0 } = {}) {
 
 /** Search server plugins, optionally narrowed to Paper and the server version. */
 async function searchPlugins(query = '', { limit = 20, offset = 0, gameVersion } = {}) {
-  const facets = [['all_project_types:plugin'], ['categories:paper'], ['environment:server_only', 'environment:server_only_client_optional', 'environment:dedicated_server_only']];
+  // Not narrowed by "environment": many server plugins never filled that in.
+  const facets = [['all_project_types:plugin'], ['categories:paper']];
   if (gameVersion) facets.push([`versions:${gameVersion}`]);
   const params = new URLSearchParams({ query, facets: JSON.stringify(facets), limit: String(limit), offset: String(offset), index: query ? 'relevance' : 'downloads' });
   const data = await getJson(`${API}/search?${params}`);
@@ -65,13 +66,6 @@ async function getPluginVersion(projectId, gameVersion) {
   };
 }
 
-async function getLoaderVersions(loader, minecraft) {
-  const params = new URLSearchParams();
-  if (minecraft) params.set('game_versions', JSON.stringify([minecraft]));
-  const versions = await getJson(`${API}/tag/loader/${encodeURIComponent(loader)}${params.size ? `?${params}` : ''}`);
-  return versions.filter((item) => item.stable !== false).map((item) => item.version);
-}
-
 async function getProject(idOrSlug) {
   const p = await getJson(`${API}/project/${encodeURIComponent(idOrSlug)}`);
   return {
@@ -86,7 +80,7 @@ async function getProject(idOrSlug) {
 /** List a modpack's versions, newest first, each with its .mrpack file. */
 async function getModpackVersions(projectId) {
   const versions = await getJson(`${API}/project/${encodeURIComponent(projectId)}/version`);
-  return versions
+  return markRecommended(versions
     .map((v) => {
       const file =
         v.files.find((f) => f.primary && f.filename.endsWith('.mrpack')) ||
@@ -99,6 +93,7 @@ async function getModpackVersions(projectId) {
         gameVersions: v.game_versions,
         loaders: v.loaders,
         datePublished: v.date_published,
+        type: v.version_type,
         file: {
           url: file.url,
           filename: file.filename,
@@ -107,7 +102,16 @@ async function getModpackVersions(projectId) {
         },
       };
     })
-    .filter(Boolean);
+    .filter(Boolean));
+}
+
+const HALF_A_YEAR = 183 * 24 * 3600 * 1000;
+
+/** The newest finished version, unless the pack has only made test versions for half a year since. */
+function markRecommended(versions) {
+  const finished = versions.find((v) => v.type === 'release');
+  const pick = finished && Date.parse(versions[0].datePublished) - Date.parse(finished.datePublished) < HALF_A_YEAR ? finished : versions[0];
+  return versions.map((v) => ({ ...v, recommended: v === pick }));
 }
 
 /**
@@ -166,4 +170,10 @@ async function projectIdsForHashes(sha1Hashes) {
   return new Set(Object.values(await res.json()).map((v) => v.project_id));
 }
 
-module.exports = { searchModpacks, searchPlugins, getPluginVersion, getLoaderVersions, getProject, getModpackVersions, findClientOnlyFiles, getCompatibleVersion, projectIdsForHashes };
+/** Several projects at once, by id or slug. */
+async function getProjects(ids) {
+  const projects = await getJson(`${API}/projects?ids=${encodeURIComponent(JSON.stringify(ids))}`);
+  return projects.map((p) => ({ id: p.id, slug: p.slug, title: p.title, iconUrl: p.icon_url || null, downloads: p.downloads, gameVersions: p.game_versions || [], loaders: p.loaders || [] }));
+}
+
+module.exports = { searchModpacks, getProjects, searchPlugins, getPluginVersion, getProject, getModpackVersions, markRecommended, findClientOnlyFiles, getCompatibleVersion, projectIdsForHashes };

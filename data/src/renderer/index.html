@@ -60,7 +60,7 @@
         </section>
         <section class="card">
           <h3><span class="step-dot active">2</span> Mods from the Steam Workshop</h3>
-          <p class="muted small">Collections you made or favourited on Steam show up here. Pick one and all of its mods are downloaded and turned on.</p>
+          <p class="muted small">Pick a set and all of its mods are downloaded and turned on. Your friends get them by themselves when they join. Collections you made or favourited on Steam show up here too.</p>
           <div id="zbnew-collections" class="pack-grid"></div>
           <div class="search">
             <input id="zbnew-link" type="text" placeholder="Or paste a collection link, e.g. https://steamcommunity.com/sharedfiles/filedetails/?id=..." autocomplete="off" />
@@ -193,6 +193,10 @@
           <span class="source-title">Plain Minecraft</span>
           <span class="source-sub">No mods. Friends join with the normal game.</span>
         </button>
+        <button class="source-tab" data-source="paper" role="tab">
+          <span class="source-title">Minecraft with plugins</span>
+          <span class="source-sub">Homes, graves, skills. Friends still join with the normal game.</span>
+        </button>
       </div>
 
       <div id="source-profiles" class="source-panel hidden">
@@ -205,6 +209,7 @@
           <input id="search-input" type="search" placeholder="Search modpacks, e.g. Cobblemon, Create, Better MC" autocomplete="off" />
           <button class="btn btn-primary" type="submit">Search</button>
         </form>
+        <div id="pack-picks"></div>
         <div id="search-status" class="muted small"></div>
         <div id="search-results" class="pack-grid"></div>
       </div>
@@ -214,6 +219,12 @@
           <p>A normal Minecraft server with no mods. Anyone with the same Minecraft version can join.</p>
           <button id="vanilla-continue" class="btn btn-primary">Continue</button>
         </div>
+      </div>
+
+      <div id="source-paper" class="source-panel hidden">
+        <p class="muted">The server runs Paper: the same Minecraft, only faster and with plugins. The ticked ones suit a first time together. You can change them later.</p>
+        <div id="paper-picks"></div>
+        <div class="row end"><button id="paper-continue" class="btn btn-primary" type="button">Continue</button></div>
       </div>
 
       <div id="source-file" class="source-panel hidden">
@@ -423,6 +434,7 @@
           <div class="map-head"><h3>Add a Workshop collection</h3><span class="spacer"></span><button id="zb-coll-refresh" class="btn btn-ghost" type="button">Look again</button></div>
           <p class="muted small">Collections you made or favourited on Steam. Adding one downloads its mods and turns them on; mods already on stay on.</p>
           <div id="zb-collections" class="pack-grid"></div>
+          <div id="zb-good" class="hidden"><h4 class="plug-group">Good collections</h4><div id="zb-good-list" class="pack-grid"></div></div>
           <div class="search">
             <input id="zb-coll-link" type="text" placeholder="Or paste a collection link" autocomplete="off" />
             <button id="zb-coll-link-btn" class="btn" type="button">Add from link</button>
@@ -431,12 +443,12 @@
         </div>
         <div class="card">
           <div class="map-head">
-            <h3>Mods on this server</h3>
+            <h3 id="mods-title">Mods on this server</h3>
             <span id="mods-count" class="muted small"></span>
             <span class="spacer"></span>
             <input id="mods-search" type="search" placeholder="Search mods" autocomplete="off" />
             <select id="mods-filter">
-              <option value="all">All mods</option>
+              <option value="all">All</option>
               <option value="on">Turned on</option>
               <option value="off">Turned off</option>
               <option value="client">Client-only</option>
@@ -444,6 +456,12 @@
           </div>
           <p id="mods-running-note" class="muted small hidden">Stop the server to turn mods on or off.</p>
           <ul id="mods-list" class="mod-list"></ul>
+        </div>
+        <div id="extras-card" class="card hidden">
+          <div class="map-head"><h3 id="extras-title">Add plugins</h3><span class="spacer"></span>
+            <button id="extras-back" class="btn btn-ghost hidden" type="button">Back to the best picks</button></div>
+          <form id="extras-search-form" class="search"><input id="extras-search" type="search" placeholder="Search all plugins on Modrinth, e.g. homes, claims, shops" autocomplete="off" /><button class="btn" type="submit">Search</button></form>
+          <div id="extras-body"></div>
         </div>
       </div>
 
@@ -661,7 +679,6 @@
           <section id="metrics-card" class="card"><div class="row"><h3>Live health</h3><span class="spacer"></span><span id="metrics-updated" class="muted small"></span></div><div id="metrics-grid" class="metric-grid"></div><label class="small">Warn above (GB) <input id="disk-warning-limit" type="number" min="1" max="1000" value="20" /></label> <button id="disk-warning-save" class="btn">Save limit</button><p id="metrics-note" class="muted small"></p></section>
           <section id="software-card" class="card"><h3>Server software and version</h3><p class="muted small">Switching creates a restore point first. Existing worlds are kept; mods may need to match the new loader and Minecraft version.</p><form id="software-form" class="form"><div class="grid-2"><label>Software<select id="software-type"><option value="vanilla">Vanilla</option><option value="paper">Paper (plugins)</option><option value="fabric">Fabric</option><option value="forge">Forge</option><option value="neoforge">NeoForge</option><option value="quilt">Quilt</option></select></label><label>Minecraft version<select id="software-version"></select></label></div><button class="btn btn-primary" type="submit">Switch software</button><span id="software-status" class="muted small"></span></form></section>
           <section id="pack-update-card" class="card"><h3>Modpack version changes</h3><p class="muted small">Review added, removed, and changed pack files before applying an update. A backup is created first.</p><button id="pack-update-check" class="btn">Check for modpack updates</button><div id="pack-update-diff" class="muted small"></div><button id="pack-update-apply" class="btn btn-primary hidden">Back up and update</button></section>
-          <section id="plugin-card" class="card"><h3>Plugin catalog</h3><p class="muted small">Search compatible Paper plugins from Modrinth. Installed plugins need a server restart before they load.</p><form id="plugin-search-form" class="row"><input id="plugin-search" type="search" placeholder="Search plugins" /><button class="btn" type="submit">Search</button></form><div id="plugin-results" class="tool-list"></div></section>
           <section id="bedrock-card" class="card"><h3>Bedrock cross-play setup</h3><p class="muted small">Geyser and Floodgate let Bedrock Edition players join a Paper server. Install both plugins, then forward UDP port 19132 and follow Geyser's generated config.</p><div class="row wrap"><button id="bedrock-install" class="btn">Install Geyser + Floodgate</button><a href="https://geysermc.org/wiki/geyser/setup/" target="_blank" rel="noreferrer">Setup guide</a></div><div id="bedrock-status" class="muted small"></div></section>
           <section id="tool-share-card" class="card"><h3>Share server status and join steps</h3><p class="muted small"><span data-desktop-only>Run an optional live page that refreshes every 10 seconds on your PC or LAN. Remote friends need a router port-forward for port 27892. </span>Export a themed HTML snapshot or copy join details.</p><div data-desktop-only><label><input id="status-lan" type="checkbox" /> Let devices on my LAN view the live status page</label><div class="row wrap"><button id="live-status-start" class="btn">Start live page</button><button id="live-status-stop" class="btn btn-danger hidden">Stop live page</button><button id="live-status-open" class="btn hidden">Open live page</button><button id="live-status-copy" class="btn hidden">Copy live page address</button></div><div id="live-status-details" class="muted small"></div></div><div class="row wrap"><button id="share-status-page" class="btn btn-primary">Export status page</button><button id="copy-join-info" class="btn">Copy join instructions</button></div></section>
           <section id="notification-card" class="card"><h3>Notifications</h3><p class="muted small">Notifications for server state and attention events.</p><div class="check-grid"><label><input id="notify-start" type="checkbox" checked /> Started</label><label><input id="notify-stop" type="checkbox" checked /> Stopped</label><label><input id="notify-crash" type="checkbox" checked /> Crashed</label><label><input id="notify-attention" type="checkbox" checked /> Needs attention</label></div><button id="notify-save" class="btn">Save notifications</button></section>
@@ -988,6 +1005,7 @@
   <script src="rust-map.js"></script>
   <script src="rust-plugins.js"></script>
   <script src="rust-rules.js"></script>
+  <script src="extras.js"></script>
   <script src="app.js"></script>
   <script src="map.js"></script>
   <script src="remote.js"></script>
