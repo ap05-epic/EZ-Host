@@ -133,6 +133,7 @@ class ServerManager extends EventEmitter {
     this.metricSamples = new Map();
     this.lastTps = new Map();
     this.lastFailure = new Map(); // server id -> why the last start failed
+    this.notStarted = new Map(); // server id -> why it did not come back after a restart of the computer
     this.actor = 'Host';
     this.restartTimers = new Map();
     this.taskTimers = new Map();
@@ -327,6 +328,7 @@ class ServerManager extends EventEmitter {
       dir: this.serverDir(id),
       startup: this.startupStates.get(id) || null,
       lastFailure: crashed ? this.lastFailure.get(id) || null : null,
+      notStarted: status === 'stopped' ? this.notStarted.get(id) || null : null,
     };
   }
 
@@ -875,9 +877,9 @@ class ServerManager extends EventEmitter {
   requireFreeMemory(id) {
     if (!this.remote) return;
     const need = this.memoryNeed(id);
-    const free = freeMemoryMb();
     // The number for a Rust map already has 1.5 GB of room in it (memoryForMap).
-    if (free >= need + (this.isRust(id) ? 0 : 512)) return;
+    const free = Math.max(0, freeMemoryMb(this.isRust(id) ? 0 : 512));
+    if (free >= need) return;
     const gb = (mb) => `${(mb / 1024).toFixed(1)} GB`;
     const others = this.list().filter((s) => s.id !== id && this.isRunning(s.id)).map((s) => s.name);
     throw new Error(`${this.readConfig(id).name} needs about ${gb(need)} of memory and only ${gb(free)} is free. ${others.length ? `Stop ${others.join(' or ')} first` : 'Close something else on that computer'}, or ${this.isRust(id) ? 'pick a smaller map' : 'give it less memory in Settings'}.`);
@@ -885,6 +887,7 @@ class ServerManager extends EventEmitter {
 
   async start(id, { automatic = false } = {}) {
     const config = this.readConfig(id);
+    this.notStarted.delete(id);
     if (!this.isRunning(id) && !this.startupStates.has(id)) this.requireFreeMemory(id);
     if (config.game === 'zomboid') return this.startZomboid(id, { automatic });
     if (config.game === 'rust') return this.startRust(id, { automatic });

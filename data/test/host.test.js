@@ -304,6 +304,15 @@ test('servers that were running come back after a restart; stopped ones do not',
   manager.shuttingDown = false;
   await startAutomatically(manager);
   assert.deepStrictEqual(started, ['a']);
+  // Not enough memory right after the restart: it tries again, and says why if it stays that way.
+  const why = new Map();
+  let full = 1;
+  Object.assign(manager, { notStarted: why, emit: () => {}, start: async (id) => { if (full-- > 0) throw new Error('only 1 GB is free'); setImmediate(() => manager.say(id, 'running')); } });
+  await startAutomatically(manager, quiet, { pause: 1 });
+  assert.strictEqual(why.size, 0);
+  full = 99;
+  await startAutomatically(manager, quiet, { pause: 1 });
+  assert.deepStrictEqual([...why], [['a', 'only 1 GB is free']]);
 });
 
 test('home addresses are told apart from the internet and from other networks', () => {

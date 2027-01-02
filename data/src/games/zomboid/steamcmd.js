@@ -29,7 +29,7 @@ function verifyValveSignature(exe) {
 /** SteamCMD for Linux. It is a 32-bit program, so it needs two small system packages. */
 async function ensureSteamCmdLinux(dir, log) {
   const script = path.join(dir, 'steamcmd.sh');
-  if (!fs.existsSync('/lib/ld-linux.so.2')) throw new Error('SteamCMD needs two system packages. Install them with: sudo apt install lib32gcc-s1 lib32stdc++6');
+  if (!fs.existsSync('/lib/ld-linux.so.2')) throw new Error('SteamCMD is a 32-bit program, and this system has no 32-bit libraries. Run the EZ Host installer again (sudo ./install.sh), which adds them. On Ubuntu and Debian this also works: sudo apt install lib32gcc-s1 lib32stdc++6');
   // Both, so that a download that was only half unpacked is done again.
   if (fs.existsSync(script) && fs.existsSync(path.join(dir, 'linux32', 'steamcmd'))) return script;
   await fsp.mkdir(dir, { recursive: true });

@@ -907,7 +907,7 @@ function checkCreateForm() {
     [name.value.trim().length > 0, 'Give the server a name.', name],
     [!vanilla || Boolean($('mc-version').value), 'Choose a Minecraft version.'],
     [!pack || Boolean($('pack-version').value), 'Choose a modpack version.'],
-    [Number($('server-ram').value) >= 2048, 'Give the server at least 2 GB of memory.'],
+    [Number($('server-ram').value) >= 1024, 'Give the server at least 1 GB of memory.'],
   ]);
 }
 
@@ -1022,6 +1022,10 @@ function renderStatus(s) {
     help = players.length ? 'Players online:' : s.game === 'rust' ? 'Your server is up. Friends\' setup shows how your friends join.' : 'Your server is up. Share the address below with your friends.';
   } else if (s.status === 'stopping') {
     help = 'Saving the world…';
+  } else if (s.notStarted) {
+    problem = true;
+    dot = 'error';
+    help = `It did not come back by itself after the last restart. ${s.notStarted}`;
   } else if (s.crashed) {
     problem = true;
     dot = 'error';

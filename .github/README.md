@@ -108,7 +108,7 @@ Plan for about 4.5 to 7 GB of memory for the server, depending on the map, on to
 
 The servers can run on another computer, such as an old laptop or a home server without a screen, while you control them from your own PC. Your PC can then be off while friends play.
 
-You need a 64-bit Intel or AMD computer with Ubuntu, Debian or a relative, and SSH to it. Rust needs about 5 GB of free memory there, Zomboid and modded Minecraft about the same.
+You need a 64-bit Intel or AMD computer with SSH and Ubuntu, Debian, Fedora, AlmaLinux, Arch or a relative. 4 GB of memory is enough for a small Minecraft server. Rust, Zomboid and modded Minecraft need about 5 GB that is free. It doesn't run on a Raspberry Pi yet, or on systems without systemd, such as Alpine.
 
 1. Copy `ez-host-linux-x64-<version>.tar.gz` to that computer and run there:
 
@@ -120,9 +120,9 @@ You need a 64-bit Intel or AMD computer with Ubuntu, Debian or a relative, and S
 
 2. In EZ Host on your PC, press **Another computer** and type the address you use for SSH, such as `anna@192.168.1.20`. It uses the SSH key your PC already has, so connecting with `ssh` has to work without a password first.
 
-All three games work the same way as on Windows, and servers that were running start again after the computer restarts. What makes no sense without a screen is left out (opening folders, SFTP, the Windows firewall, the live status page). Rust runs slowly while nobody is online, which takes less than half the processor time, and a server isn't started when it doesn't fit in the memory that is free.
+All three games work the same way as on Windows, and servers that were running start again after the computer restarts. What makes no sense without a screen is left out (opening folders, SFTP, the Windows firewall, the live status page). Rust runs slowly while nobody is online, which takes less than half the processor time, and a server isn't started when it doesn't fit in the memory that is free. If that happens after a restart, its page says so.
 
-**What it opens.** Nothing, by itself: it also leaves your router alone unless you tick "Open the port on my router automatically". The control page only listens on that computer, and the app reaches it through SSH. To use it from a browser or phone on a private network, set `EZHOST_LISTEN=tailscale` in `/etc/ez-host.conf`, choose a password with `sudo ez-host password`, and restart it with `sudo systemctl restart ez-host`. Don't forward the control page's port (27800) on your router.
+**What it opens.** Nothing to the internet, by itself. While a server runs, its game port answers inside your home network, and so does Minecraft's console port, which has a random password. Your router is left alone unless you tick "Open the port on my router automatically". The control page only listens on that computer, and the app reaches it through SSH. To use it from a browser or phone on a private network, set `EZHOST_LISTEN=tailscale` in `/etc/ez-host.conf`, choose a password with `sudo ez-host password`, and restart it with `sudo systemctl restart ez-host`. Don't forward the control page's port (27800) on your router.
 
 **What it can touch.** It runs as its own user `ezhost`, without any administrator rights, and can only write to `/var/lib/ez-host`. Home folders and the drives under `/mnt`, `/media` and `/srv` are hidden from it, so a bad mod or plugin can't read your files. It may use at most 75 % of the memory, and other programs go first when the computer is busy. Like any program, a mod can still use the network.
 

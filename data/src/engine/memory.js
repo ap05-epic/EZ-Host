@@ -21,7 +21,10 @@ function underLimit({ self = '/proc/self/cgroup', root = '/sys/fs/cgroup' } = {}
   }
 }
 
-/** Free memory in MB: what the computer has left, or what we are allowed to use if that is less. */
-const freeMemoryMb = () => Math.min(Math.floor(os.freemem() / MB), underLimit());
+/**
+ * Free memory in MB: what the computer has left, or what we are allowed to use if that is less.
+ * `spare` stays free for other programs. Our own limit already leaves room for those.
+ */
+const freeMemoryMb = (spare = 0) => Math.min(Math.floor(os.freemem() / MB) - spare, underLimit());
 
 module.exports = { freeMemoryMb, underLimit };

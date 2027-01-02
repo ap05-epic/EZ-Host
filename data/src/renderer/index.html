@@ -261,7 +261,7 @@
           <input id="server-name" type="text" maxlength="64" required placeholder="Give your server a name" />
         </label>
         <label>Memory for the server: <strong id="ram-label"></strong>
-          <input id="server-ram" type="range" min="2048" step="512" />
+          <input id="server-ram" type="range" min="1024" step="512" />
           <span class="muted small" id="ram-hint"></span>
         </label>
         <ul id="create-required" class="required-list"></ul>
@@ -771,7 +771,7 @@
         <form id="settings-form" class="card form">
           <label>Server name <input id="set-name" type="text" maxlength="64" /></label>
           <label>Memory: <strong id="set-ram-label"></strong>
-            <input id="set-ram" type="range" min="2048" step="512" />
+            <input id="set-ram" type="range" min="1024" step="512" />
           </label>
           <label><input id="set-auto-restart" type="checkbox" checked /> Restart automatically after a crash</label>
           <div class="grid-2">

@@ -17,7 +17,7 @@ function remembered(manager) {
 }
 
 /** Start what was running last time, one after another, and keep the list up to date from now on. */
-async function startAutomatically(manager, log = () => {}) {
+async function startAutomatically(manager, log = () => {}, { tries = 3, pause = 30000 } = {}) {
   const before = remembered(manager).filter((id) => manager.list().some((s) => s.id === id));
   const wanted = new Set(before);
   const save = () => {
@@ -44,7 +44,21 @@ async function startAutomatically(manager, log = () => {}) {
     const { name } = manager.list().find((s) => s.id === id);
     log(`Starting "${name}" again, as it was running before`);
     try {
-      await manager.start(id);
+      // Right after a restart the computer can still be busy, so try more than once.
+      let begun = false;
+      for (let n = 1; !begun; n++) {
+        try {
+          await manager.start(id);
+          begun = true;
+        } catch (err) {
+          if (/already running/.test(err.message)) break; // somebody pressed Start meanwhile
+          if (n >= tries || manager.shuttingDown) throw err;
+          log(`"${name}" did not start yet: ${err.message}`);
+          await new Promise((resolve) => setTimeout(resolve, pause));
+          if (!wanted.has(id)) break;
+        }
+      }
+      if (!begun) continue;
       // One at a time: building several worlds at once would fight over the disk and memory.
       await new Promise((resolve) => {
         const done = (changed, status) => {
@@ -59,6 +73,8 @@ async function startAutomatically(manager, log = () => {}) {
       });
     } catch (err) {
       log(`"${name}" did not start: ${err.message}`);
+      manager.notStarted.set(id, err.message);
+      manager.emit('changed');
     }
   }
 }
