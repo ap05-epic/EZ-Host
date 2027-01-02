@@ -4,6 +4,30 @@
 // server cannot download).
 const { readIni, writeIni, splitList, joinList, scanWorkshop } = require('./config');
 
+const GAME_MAP = 'Muldraugh, KY'; // the game's own world, which mod maps go in front of
+
+/** The server's Map= line with some maps put in front of the game's own, or taken out. */
+function changeMaps(line, add = [], remove = []) {
+  const maps = String(line || '').split(';').map((s) => s.trim()).filter((m) => m && !remove.includes(m));
+  if (!maps.length) maps.push(GAME_MAP);
+  return [...new Set([...add.filter((m) => !maps.includes(m)), ...maps])].join(';');
+}
+
+/**
+ * The mod to turn on from a Workshop item that holds several. The others are
+ * add-ons for it, or the same mod in another version (then the one made for
+ * multiplayer is right for a server). `title` is the item's name on Steam, which
+ * often is the name of the main mod.
+ */
+function mainMod(item, wanted, title = '') {
+  const own = new Set(item.mods.map((m) => m.id));
+  const bases = item.mods.filter((m) => !(m.require || []).some((r) => own.has(r)));
+  const list = bases.length ? bases : item.mods;
+  const forServers = (m) => (/\bMP\b|\bmultiplayer\b/i.test(m.name) && !/\b(no|not for|without) (mp|multiplayer)\b/i.test(m.name)) || (/mp$/i.test(m.id) && own.has(m.id.replace(/[-_ ]?mp$/i, '')));
+  const plain = (s) => String(s || '').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
+  return item.mods.find((m) => m.id === wanted) || list.find(forServers) || list.find((m) => plain(m.name) === plain(title)) || list[0];
+}
+
 /**
  * Overview for the Mods tab.
  * Returns { items: [{ workshopId, title, mods: [{ id, name, enabled, problems }] }], problems, enabledCount }
@@ -82,6 +106,8 @@ function setModEnabled(iniFile, modId, enabled, workshop = scanWorkshop()) {
     }
   }
   const added = [];
+  const mapsOf = (id) => (modInfo.get(id) || {}).maps || [];
+  let map = ini.Map;
   if (enabled) {
     const queue = [modId];
     const seen = new Set();
@@ -98,6 +124,7 @@ function setModEnabled(iniFile, modId, enabled, workshop = scanWorkshop()) {
       }
       const item = modToItem.get(id);
       if (item && !items.includes(item)) items.push(item);
+      if (mapsOf(id).length) map = changeMaps(map, mapsOf(id));
     }
     // Move requirements in front of the mod that needs them.
     const order = (id, stack = new Set()) => {
@@ -113,6 +140,7 @@ function setModEnabled(iniFile, modId, enabled, workshop = scanWorkshop()) {
   } else {
     const i = mods.indexOf(modId);
     if (i >= 0) mods.splice(i, 1);
+    if (mapsOf(modId).length) map = changeMaps(map, [], mapsOf(modId).filter((m) => !mods.some((id) => mapsOf(id).includes(m))));
     // Drop the Workshop item if none of its mods are still on.
     const item = modToItem.get(modId);
     if (item) {
@@ -120,8 +148,8 @@ function setModEnabled(iniFile, modId, enabled, workshop = scanWorkshop()) {
       if (!stillUsed) items.splice(items.indexOf(item), items.includes(item) ? 1 : 0);
     }
   }
-  writeIni(iniFile, { Mods: joinList(mods), WorkshopItems: joinList(items) });
+  writeIni(iniFile, { Mods: joinList(mods), WorkshopItems: joinList(items), ...(map !== ini.Map ? { Map: map } : {}) });
   return { added };
 }
 
-module.exports = { overview, setModEnabled };
+module.exports = { overview, setModEnabled, mainMod, changeMaps };

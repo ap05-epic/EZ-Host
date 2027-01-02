@@ -237,3 +237,34 @@ test('rules changed while the server is off are set when it starts', async () =>
   await assert.rejects(controls.action('s', 'gather', { player: 'x; op me' }), /Pick a player/);
   await assert.rejects(controls.action('s', 'constructor'), /Unknown action/);
 });
+
+test('Zomboid: libraries in "common", add-ons, multiplayer versions and maps are all understood', () => {
+  const zcfg = require('../src/games/zomboid/config');
+  const zmods = require('../src/games/zomboid/mods');
+  const root = tmp();
+  const put = (file, text) => { const f = path.join(root, file); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, text); };
+  put('100/mods/Rooms/common/mod.info', 'name=Rooms\nid=rooms\nrequire=\\lib\n');
+  put('100/mods/Rooms/common/media/maps/rooms/map.info', 'title=Rooms');
+  put('100/mods/Rooms/42/media/maps/more rooms/map.info', 'title=More');
+  put('200/mods/Library/common/mod.info', 'name=Library\nid=lib\n');
+  put('300/mods/A picture pack/42/mod.info', 'name=Pictures\nid=pics\nrequire=\\better\n');
+  put('300/mods/Better/42/mod.info', 'name=Better\nid=better\n');
+  put('400/mods/Mark alone/42/mod.info', 'name=Auto Mark\nid=mark\n');
+  put('400/mods/Mark together/42/mod.info', 'name=Auto Mark together\nid=markmp\n');
+  put('500/mods/A Lamp/42/mod.info', 'name=Lamp\nid=lamp\n');
+  const shop = zcfg.scanWorkshop([root]);
+  const main = (id, wanted) => zmods.mainMod(shop.find((w) => w.workshopId === id), wanted).id;
+  assert.deepEqual(['100', '200', '300', '400', '500'].map((id) => main(id)), ['rooms', 'lib', 'better', 'markmp', 'lamp']);
+  assert.equal(main('300', 'pics'), 'pics'); // what somebody asked for by name wins
+  assert.equal(zmods.mainMod({ mods: [{ id: 'a', name: 'Maps [Icons]' }, { id: 'b', name: 'Maps' }] }, null, 'MAPS!').id, 'b'); // the item's own name
+  const ini = path.join(root, 'server.ini');
+  fs.writeFileSync(ini, 'Mods=\nWorkshopItems=\nMap=Muldraugh, KY\n');
+  zmods.setModEnabled(ini, 'rooms', true, shop);
+  let now = zcfg.readIni(ini);
+  assert.equal(now.Mods.replace(/\\/g, ''), 'lib;rooms');
+  assert.deepEqual(now.Map.split(';').sort(), ['Muldraugh, KY', 'more rooms', 'rooms']);
+  assert.ok(now.Map.endsWith(';Muldraugh, KY')); // the game's own world comes last
+  zmods.setModEnabled(ini, 'rooms', false, shop);
+  now = zcfg.readIni(ini);
+  assert.equal(now.Map, 'Muldraugh, KY');
+});

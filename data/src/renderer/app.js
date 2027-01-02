@@ -546,7 +546,7 @@ async function openZomboidNew() {
 function collectionCards(list, selectedId, onPick) {
   return list.map((c) => zbCard({
     title: c.title,
-    sub: c.why || [c.source, c.account ? `on ${c.account}` : null].filter(Boolean).join(' '),
+    sub: c.why ? [c.why, c.note].filter(Boolean).join(' ') : [c.source, c.account ? `on ${c.account}` : null].filter(Boolean).join(' '),
     tags: [c.items ? `${c.items} ${c.mods ? 'mods' : 'items'}` : null],
     image: c.preview,
     label: c.mods ? 'Our pick' : c.why ? 'Good collection' : 'Workshop collection',
@@ -696,7 +696,7 @@ async function addCollection(c) {
   toast(`Adding "${c.title}". Progress shows in the Console tab.`);
   const r = await attempt(() => api.installZomboidCollection(s.id, c.id));
   if (r) {
-    toast(`Turned on ${r.added} mod(s) from "${c.title}".${r.unreadable ? ` ${r.unreadable} item(s) are maps or could not be read.` : ''}`);
+    toast(`Turned on ${r.added} mod(s) from "${c.title}".${r.maps ? ` It has new places for the map: they appear where nobody has been yet.` : ''}${r.unreadable ? ` ${r.unreadable} item(s) could not be read; the server still downloads them.` : ''}`);
     loadMods();
   }
 }

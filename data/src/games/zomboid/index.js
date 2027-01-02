@@ -440,6 +440,9 @@ class ZomboidGame {
     const ids = zcfg.splitList(ini.WorkshopItems);
     let added = 0;
     const unreadable = [];
+    const known = new Map(picks.MODS.map((p) => [p.workshopId, p.modId]));
+    const several = items.filter((w) => byItem.has(w) && byItem.get(w).mods.length > 1);
+    const titles = await workshop.itemDetails(several).catch(() => new Map());
     for (const itemId of items) {
       const item = byItem.get(itemId);
       if (!ids.includes(itemId)) ids.push(itemId);
@@ -447,8 +450,7 @@ class ZomboidGame {
         unreadable.push(itemId);
         continue;
       }
-      // Items with several mods inside often hold optional variants; turn on the first (main) one.
-      const main = item.mods.find((m) => m.id === named.get(itemId)) || item.mods[0];
+      const main = zmods.mainMod(item, named.get(itemId) || known.get(itemId), (titles.get(itemId) || {}).title);
       if (main && !mods.includes(main.id)) {
         mods.push(main.id);
         added++;
@@ -458,7 +460,8 @@ class ZomboidGame {
     // Put requirements in front of the mods that need them.
     for (const m of [...mods]) zmods.setModEnabled(iniFile, m, true, this.workshop());
     log(`Turned on ${added} mod(s).${unreadable.length ? ` ${unreadable.length} item(s) could not be read; they are still downloaded by the server.` : ''}`);
-    return { items: items.length, added, unreadable: unreadable.length };
+    const maps = items.flatMap((w) => (byItem.has(w) ? byItem.get(w).mods : [])).filter((m) => mods.includes(m.id)).flatMap((m) => m.maps || []);
+    return { items: items.length, added, unreadable: unreadable.length, maps: new Set(maps).size };
   }
 
   installCollection(id, collectionLink) {
@@ -511,11 +514,14 @@ class ZomboidGame {
     const drop = new Set(itemIds.map(String));
     if (!drop.size) return [];
     const ini = zcfg.readIni(this.iniFile(id));
-    const modsOf = new Set(this.workshop().filter((w) => drop.has(w.workshopId)).flatMap((w) => w.mods.map((m) => m.id)));
+    const dropped = this.workshop().filter((w) => drop.has(w.workshopId)).flatMap((w) => w.mods);
+    const modsOf = new Set(dropped.map((m) => m.id));
+    const maps = dropped.flatMap((m) => m.maps || []);
     const mods = zcfg.splitList(ini.Mods);
     zcfg.writeIni(this.iniFile(id), {
       WorkshopItems: zcfg.joinList(zcfg.splitList(ini.WorkshopItems).filter((w) => !drop.has(w))),
       Mods: zcfg.joinList(mods.filter((m) => !modsOf.has(m))),
+      ...(maps.length ? { Map: zmods.changeMaps(ini.Map, [], maps) } : {}),
     });
     this.itemCache = null;
     return mods.filter((m) => modsOf.has(m));
