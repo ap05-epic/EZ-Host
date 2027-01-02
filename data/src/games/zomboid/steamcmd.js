@@ -62,8 +62,19 @@ async function ensureSteamCmd(dir, log = () => {}) {
   return exe;
 }
 
+// What SteamCMD is doing, in plain words.
+const STAGES = [[/^download/i, 'Downloading'], [/^verif/i, 'Checking the files'], [/^(preallocat|reconfigur)/i, 'Getting ready'], [/^(stag|commit)/i, 'Putting the files in place']];
+
+/** One of SteamCMD's progress lines as { label, done, total } in bytes, or null for any other line. */
+function readProgress(line) {
+  const m = /Update state \(0x[0-9a-f]+\) (\w[\w ]*?), progress: [\d.]+ \((\d+) \/ (\d+)\)/i.exec(line);
+  if (!m) return null;
+  const [, label] = STAGES.find(([pattern]) => pattern.test(m[1])) || [null, m[1].replace(/^\w/, (c) => c.toUpperCase())];
+  return { label, done: Number(m[2]), total: Number(m[3]) };
+}
+
 /**
- * Install or update a Steam app with SteamCMD. `onProgress(percent, label)`
+ * Install or update a Steam app with SteamCMD. `onProgress({ label, done, total })`
  * follows SteamCMD's own progress lines.
  */
 function appUpdate(steamcmd, installDir, appId, { onProgress = () => {}, log = () => {}, validate = false } = {}) {
@@ -83,9 +94,9 @@ function appUpdate(steamcmd, installDir, appId, { onProgress = () => {}, log = (
         // SteamCMD colours its text on some systems; those codes mean nothing in the app's console.
         const line = raw.replace(/\x1b\[[0-9;]*m/g, '').trim();
         if (!line) continue;
-        const progress = line.match(/Update state \(0x[0-9a-f]+\) (\w[\w ]*?), progress: ([\d.]+)/i);
+        const progress = readProgress(line);
         if (progress) {
-          onProgress(Number(progress[2]), progress[1].replace(/^\w/, (c) => c.toUpperCase()));
+          onProgress(progress);
           continue;
         }
         if (/Success! App '\d+' (fully installed|already up to date)/i.test(line)) success = true;
@@ -104,4 +115,4 @@ function appUpdate(steamcmd, installDir, appId, { onProgress = () => {}, log = (
   });
 }
 
-module.exports = { ensureSteamCmd, appUpdate };
+module.exports = { ensureSteamCmd, appUpdate, readProgress };

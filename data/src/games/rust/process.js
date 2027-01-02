@@ -298,6 +298,7 @@ class RustProcess extends EventEmitter {
   send(command) {
     if (!this.child) throw new Error('Server is not running');
     this.pushLine(`> ${command}`, 'input');
+    const asked = this.history[this.history.length - 1];
     if (this.status !== 'running') {
       this.pushLine('The server takes commands once it has finished starting.', 'system');
       return;
@@ -306,7 +307,8 @@ class RustProcess extends EventEmitter {
       (reply) => {
         // Some of the answer is in the log as well; show each line once.
         setTimeout(() => {
-          const shown = new Set(this.history.slice(-60).map((l) => l.text));
+          // Only what came after the question: asking twice gives the same answer twice.
+          const shown = new Set(this.history.slice(this.history.lastIndexOf(asked) + 1).map((l) => l.text));
           for (const line of reply.split(/\r?\n/)) if (line.trim() && !shown.has(line)) this.pushLine(line, 'stdout');
         }, POLL_MS * 2);
       },

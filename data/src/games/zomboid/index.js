@@ -156,7 +156,7 @@ class ZomboidGame {
       const run = () => appUpdate(steamcmd, this.installDir, APP_ID, {
         log,
         validate: first,
-        onProgress: (percent, label) => progress(`Zomboid server: ${label}`, Math.round(percent), 100),
+        onProgress: ({ label, done, total }) => progress(`Zomboid server: ${label}`, done, total),
       });
       try {
         await run();

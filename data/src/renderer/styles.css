@@ -161,6 +161,7 @@ input[type=range] { width: 100%; accent-color: var(--accent); }
 .install-steps li.active::before { content: '◐'; color: var(--warn); }
 .install-steps li.done { color: var(--accent); }
 .install-steps li.done::before { content: '✓'; }
+#progress-label { display: flex; justify-content: space-between; gap: 4px 16px; flex-wrap: wrap; margin-top: 6px; min-height: 1.4em; font-variant-numeric: tabular-nums; }
 .progress { height: 8px; background: var(--panel-3); border-radius: 4px; overflow: hidden; }
 .progress-bar { height: 100%; width: 0; background: var(--accent); transition: width .25s; }
 .progress-bar.indeterminate { width: 30%; animation: slide 1.2s infinite ease-in-out; }

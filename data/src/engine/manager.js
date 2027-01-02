@@ -116,6 +116,7 @@ class ServerManager extends EventEmitter {
     super();
     this.paths = dataPaths(dataRoot);
     this.processes = new Map();
+    this.on('console', (id, line) => this.keepLine(id, line));
     this.startupStates = new Map();
     this.installing = new Set();
     this.installLogs = new Map();
@@ -328,6 +329,14 @@ class ServerManager extends EventEmitter {
   consoleHistory(id) {
     const proc = this.processes.get(id);
     return [...(this.installLogs.get(id) || []), ...(proc ? proc.history : [])];
+  }
+
+  /** Keep the app's own messages for whoever opens the console later. The server's lines are kept already. */
+  keepLine(id, line) {
+    const proc = this.processes.get(id);
+    if (!proc || line.stream !== 'system' || this.installing.has(id)) return;
+    const last = proc.history[proc.history.length - 1];
+    if (!last || last.text !== line.text || last.stream !== 'system') proc.history.push({ ...line, time: Date.now() });
   }
 
   newId(name) {

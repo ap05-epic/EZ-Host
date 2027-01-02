@@ -242,6 +242,27 @@ test('downloads are unpacked without GNU tar, which the locked down service brea
   assert.ok(fs.statSync(path.join(dir, 'out', 'linux32', 'steamcmd')).mode & 0o100);
 });
 
+test('the install bar shows real sizes, the time left and the right step', () => {
+  const { readProgress } = require('../src/games/zomboid/steamcmd');
+  assert.deepStrictEqual(readProgress('Update state (0x61) downloading, progress: 12.23 (684147178 / 5595739994)'), { label: 'Downloading', done: 684147178, total: 5595739994 });
+  assert.strictEqual(readProgress('Update state (0x5) verifying install, progress: 50.00 (5 / 10)').label, 'Checking the files');
+  assert.strictEqual(readProgress('Connecting anonymously to Steam Public...OK'), null);
+  // These functions of the page need nothing of the page.
+  const page = fs.readFileSync(path.join(__dirname, '..', 'src', 'renderer', 'app.js'), 'utf8');
+  const part = page.slice(page.indexOf('/** New numbers for the install bar.'), page.indexOf('function renderInstall('));
+  const { state, noteInstallProgress, installText } = new Function(`const state = { install: {} };${part};return { state, noteInstallProgress, installText };`)();
+  const GB = 1024 ** 3;
+  noteInstallProgress('a', { label: 'Rust server: Downloading', done: 1 * GB, total: 5 * GB }, 0);
+  assert.deepStrictEqual(installText(state.install.a), ['Downloading · 1.0 GB of 5.0 GB', '20 %']);
+  noteInstallProgress('a', { label: 'Rust server: Downloading', done: 1.5 * GB, total: 5 * GB }, 20000);
+  assert.deepStrictEqual(installText(state.install.a), ['Downloading · 1.5 GB of 5.0 GB', '30 % · about 2 minutes left']);
+  assert.strictEqual(state.install.a.step, 1);
+  noteInstallProgress('a', { label: 'Rust server: Checking the files', done: 0, total: 5 * GB }, 21000);
+  assert.deepStrictEqual(installText(state.install.a), ['Checking the files · 0.0 GB of 5.0 GB', '0 %']);
+  assert.deepStrictEqual(installText({ label: 'Java', done: 20 * 1048576, total: 40 * 1048576 }), ['Downloading Java · 20 MB of 40 MB', '50 %']);
+  assert.deepStrictEqual(installText({ label: 'Mods', done: 3, total: 12 }), ['3 of 12 files', '25 %']);
+});
+
 test('an empty Rust server on a shared computer runs slowly, and at full speed with someone on it', async () => {
   const { RustGame } = require('../src/games/rust');
   const dir = tmp();
@@ -384,4 +405,19 @@ test('the installer and the service are sound', { skip: process.platform === 'wi
   for (const file of ['install.sh', 'uninstall.sh', 'ez-host']) execFileSync('sh', ['-n', path.join(dir, file)]);
   const service = fs.readFileSync(path.join(dir, 'ez-host.service'), 'utf8');
   for (const line of ['User=ezhost', 'ProtectHome=yes', 'ProtectSystem=strict', 'NoNewPrivileges=yes']) assert.ok(service.includes(`\n${line}\n`), line);
+});
+
+test('the console keeps the app\'s own messages, and a question asked twice is answered twice', async () => {
+  const { ServerManager } = require('../src/engine/manager');
+  const { RustProcess } = require('../src/games/rust/process');
+  const m = new ServerManager(fs.mkdtempSync(path.join(os.tmpdir(), 'ezhost-console-')));
+  const proc = new RustProcess({ rcon: {} });
+  Object.assign(proc, { child: {}, status: 'running', rcon: { command: async () => 'fps 60\nplayers 0' } });
+  proc.on('line', (text, stream) => m.emit('console', 'a', { text, stream }));
+  m.processes.set('a', proc);
+  proc.pushLine('from the server', 'system');
+  m.emit('console', 'a', { text: 'Quests: added a first set to start with.', stream: 'system' });
+  assert.deepStrictEqual(m.consoleHistory('a').map((l) => l.text), ['from the server', 'Quests: added a first set to start with.']);
+  for (let i = 0; i < 2; i++) { proc.send('status'); await new Promise((r) => setTimeout(r, 1500)); }
+  assert.strictEqual(m.consoleHistory('a').filter((l) => l.text === 'fps 60').length, 2);
 });

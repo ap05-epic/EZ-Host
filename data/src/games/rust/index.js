@@ -180,7 +180,7 @@ class RustGame {
       const run = () => appUpdate(steamcmd, this.installDir, APP_ID, {
         log,
         validate: first,
-        onProgress: (percent, label) => progress(`Rust server: ${label}`, Math.round(percent), 100),
+        onProgress: ({ label, done, total }) => progress(`Rust server: ${label}`, done, total),
       });
       try {
         await run();

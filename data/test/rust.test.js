@@ -15,6 +15,8 @@ const { RustGame, pathsBuilt, memoryForMap, explainRejection } = require('../src
 const options = require('../src/games/rust/options');
 const map = require('../src/games/rust/map');
 const { PICKS, readHeader, isPlugin } = require('../src/games/rust/plugins');
+const { addStarter, STARTERS, QUESTS } = require('../src/games/rust/starter');
+const { BASES, layOut, toCopyPaste } = require('../src/games/rust/raid-bases');
 const { InviteServer, joinLink, plainIp } = require('../src/games/rust/invite');
 const { VEHICLES, CREATURES, vehicleName } = require('../src/games/rust/vehicles');
 const { rustAdvice } = require('../src/games/rust/advice');
@@ -444,6 +446,87 @@ test('plugin files are recognised', () => {
   assert.strictEqual(new Set(PICKS.map((p) => p.name)).size, PICKS.length);
   for (const v of [...VEHICLES, ...CREATURES]) assert.match(v.prefab, /^assets\/[a-z0-9_./ -]+\.prefab$/, v.name);
   assert.deepStrictEqual(['4module_car_spawned.entity', 'rhib.deepsea', 'workcart.entity', 'magnetcrane.entity', 'space_ship.entity'].map(vehicleName), ['Large car', 'RHIB', 'Work cart', 'Magnet crane', 'Space ship']);
+});
+
+test('every base to raid can be walked through, and nothing stands in the way', () => {
+  const SIZE = { cupboard: [1.14, 0.89], box: [1.78, 1.05], furnace: [0.98, 1.04], bag: [1.04, 1.86], workbench: [1.9, 1], guntrap: [0.53, 1.05], turret: [1.02, 1.27] };
+  assert.deepStrictEqual(['small', 'medium', 'large'].map((size) => BASES.filter((b) => b.size === size).length), [2, 2, 2]);
+  for (const plan of BASES) {
+    const parts = layOut(plan);
+    const width = plan.floors[0].rooms[0].length;
+    const depth = plan.floors[0].rooms.length;
+    const spot = (x, y, z) => `${x * 3 - (width - 1) * 1.5},${y * 3},${z * 3 - (depth - 1) * 1.5}`;
+    const at = (p) => `${p.x},${p.y},${p.z}`;
+    const walls = parts.filter((p) => ['wall', 'window', 'doorway'].includes(p.part));
+    assert.strictEqual(new Set(walls.map(at)).size, walls.length, `${plan.file}: a wall stands twice`);
+    const open = new Map(walls.map((p) => [at(p), p.part === 'doorway']));
+    const hatches = new Set(parts.filter((p) => p.part === 'hatch').map(at));
+    const seen = new Set();
+    const go = (x, y, z) => {
+      if (x < 0 || z < 0 || x >= width || z >= depth || seen.has(spot(x, y, z))) return;
+      seen.add(spot(x, y, z));
+      for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) if (open.get(spot(x + dx / 2, y, z + dz / 2)) !== false) go(x + dx, y, z + dz);
+      if (hatches.has(spot(x, y + 1, z))) go(x, y + 1, z);
+      if (hatches.has(spot(x, y, z))) go(x, y - 1, z);
+    };
+    go(plan.floors[0].doors[0][0], 0, plan.floors[0].doors[0][1]);
+    assert.strictEqual(seen.size, width * depth * plan.floors.length, `${plan.file}: a room has no way in`);
+    const things = parts.filter((p) => SIZE[p.part]).map((p) => {
+      const [w, d] = p.turn % 180 ? [...SIZE[p.part]].reverse() : SIZE[p.part];
+      return { ...p, box: [p.x - w / 2, p.x + w / 2, p.z - d / 2, p.z + d / 2] };
+    });
+    for (const a of things) {
+      for (const b of things) if (a !== b && a.y === b.y) assert.ok(a.box[0] > b.box[1] - 0.02 || b.box[0] > a.box[1] - 0.02 || a.box[2] > b.box[3] - 0.02 || b.box[2] > a.box[3] - 0.02, `${plan.file}: ${a.part} stands in ${b.part}`);
+      for (const h of parts.filter((p) => p.part === 'hatch')) assert.ok(Math.abs(a.x - h.x) > 1.5 || Math.abs(a.z - h.z) > 1.5 || a.y > h.y + 1 || a.y < h.y - 3, `${plan.file}: ${a.part} blocks a hatch`);
+    }
+    assert.ok(things.some((p) => p.part === 'cupboard') && things.filter((p) => p.part === 'box').length >= 2, plan.file);
+    const file = toCopyPaste(plan);
+    assert.strictEqual(file.entities.length, parts.length);
+    assert.ok(file.entities.every((e) => /^assets\/prefabs\/[a-z0-9_./ -]+\.prefab$/.test(e.prefabname) && !Object.values(e.pos).includes('NaN')));
+  }
+});
+
+test('plugins that come empty get a first set, and the host\'s own things stay', async () => {
+  const dir = tmp();
+  const where = { data: path.join(dir, 'data'), configs: path.join(dir, 'configs'), worldSize: 4500 };
+  const put = (file, value) => { fs.mkdirSync(path.dirname(path.join(dir, file)), { recursive: true }); fs.writeFileSync(path.join(dir, file), JSON.stringify(value)); };
+  const read = (file) => JSON.parse(fs.readFileSync(path.join(dir, file), 'utf8'));
+  // Before a plugin has run there is nothing to go by.
+  for (const name of Object.keys(STARTERS)) assert.strictEqual(await addStarter(name, where), null, name);
+  assert.strictEqual(await addStarter('Backpacks', where), false);
+
+  put('data/Quests/quests_data.json', { Quest: { Craft: {}, Delivery: {}, Gather: {}, Kill: {}, Loot: {} } });
+  assert.strictEqual(await addStarter('Quests', where), true);
+  const quests = Object.values(read('data/Quests/quests_data.json').Quest).flatMap((list) => Object.values(list));
+  assert.strictEqual(quests.length, QUESTS.length);
+  assert.ok(quests.every((q) => q.AmountRequired > 0 && q.Cooldown > 0 && q.Rewards.length && q.Rewards.every((r) => r.ShortName && r.Amount > 0)));
+  put('data/Quests/quests_data.json', { Quest: { Gather: { Mine: {} } } });
+  assert.strictEqual(await addStarter('Quests', where), false);
+  assert.deepStrictEqual(read('data/Quests/quests_data.json'), { Quest: { Gather: { Mine: {} } } });
+
+  put('configs/Kits.json', {});
+  assert.strictEqual(await addStarter('Kits', where), true);
+  assert.deepStrictEqual(Object.keys(read('data/Kits/kits_data.json')._kits), ['starter', 'builder']);
+  assert.strictEqual(await addStarter('Kits', where), false);
+
+  const standard = { 'Profile Enabled': true, 'Additional Bases': { RaidBase1: { 'CopyPaste Options': [{ Option: 'height', Value: '1.0' }] } }, 'Amount Of Items To Spawn': 30, NPCs: { 'Scientist (Items)': { Weapon: ['rifle.ak'] } }, 'Arena Walls': { Enabled: true }, 'Keep This': 7 };
+  const config = { Settings: { 'Maintained Events': { 'Always Maintain Max Events': false, 'Max Maintained Events': 3 }, 'Scheduled Events': { Enabled: false } } };
+  put('data/RaidableBases/Profiles/RaidBases.json', standard);
+  put('configs/RaidableBases.json', config);
+  put('data/RaidableBases/Default_Loot.json', [{ shortname: 'my.loot', amount: 1 }]);
+  // The host has a base of their own: hands off.
+  put('data/copypaste/RaidBase1.json', { mine: true });
+  assert.strictEqual(await addStarter('RaidableBases', where), false);
+  assert.deepStrictEqual(read('configs/RaidableBases.json'), config);
+  fs.rmSync(path.join(dir, 'data/copypaste/RaidBase1.json'));
+  assert.strictEqual(await addStarter('RaidableBases', where), true);
+  const fort = read('data/RaidableBases/Profiles/ezhost-tower.json');
+  assert.deepStrictEqual([Object.keys(fort['Additional Bases']), fort['Keep This'], fort['Arena Walls'].Enabled], [['ezhost-fort'], 7, false]);
+  assert.strictEqual(read('data/RaidableBases/Profiles/RaidBases.json')['Profile Enabled'], false);
+  const always = read('configs/RaidableBases.json').Settings['Maintained Events'];
+  assert.deepStrictEqual([always['Always Maintain Max Events'], always['Max Maintained Events']], [true, 2]);
+  assert.strictEqual(read('data/RaidableBases/Default_Loot.json')[0].shortname, 'my.loot');
+  for (const plan of BASES) assert.ok(read(`data/copypaste/${plan.file}.json`).entities.length > 20);
 });
 
 test('a made map is never so small that it is all sea, and a shared map keeps its size', async () => {

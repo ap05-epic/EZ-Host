@@ -44,6 +44,7 @@ const MAX_CONSOLE_LINES = 2000;
 const LOADER_NAMES = { fabric: 'Fabric', forge: 'Forge', neoforge: 'NeoForge', quilt: 'Quilt', vanilla: 'Vanilla' };
 const INSTALL_STEPS = ['Download mods', 'Install Java', 'Install mod loader', 'Ready'];
 const RUST_INSTALL_STEPS = ['Get Steam\'s download tool', 'Download the Rust server', 'Ready'];
+const ZOMBOID_INSTALL_STEPS = ['Get Steam\'s download tool', 'Download the Zomboid server', 'Prepare the world', 'Ready'];
 
 // ---------- helpers ----------
 
@@ -1083,31 +1084,71 @@ function renderStartup(id) {
   }
 }
 
-/** Map install messages to the four friendly steps. */
+/** Map install messages to the friendly steps. */
 function noteInstallMessage(id, message) {
   const info = state.install[id] || (state.install[id] = { step: 0 });
-  if (/Checking for Rust server updates/.test(message)) info.step = Math.max(info.step, 1);
+  const game = (state.servers.find((s) => s.id === id) || {}).game;
+  if (game === 'rust' || game === 'zomboid') {
+    const steps = game === 'rust' ? RUST_INSTALL_STEPS : ZOMBOID_INSTALL_STEPS;
+    if (/^(Downloading the (Rust|Project Zomboid) dedicated server|Checking for .* server updates)/.test(message)) info.step = Math.max(info.step, 1);
+    else if (/^Install complete/.test(message)) info.step = steps.length - 1;
+    return;
+  }
   if (/Java/.test(message)) info.step = Math.max(info.step, 1);
   if (/(Fabric|Quilt|Forge|NeoForge) .*(installer|launcher)|Installing (Forge|NeoForge|Quilt)|Minecraft .* server\.\.\./.test(message)) info.step = Math.max(info.step, 2);
   if (/Install complete/.test(message)) info.step = 3;
 }
 
+/** New numbers for the install bar. Also remembers the last half minute, to say how long it still takes. */
+function noteInstallProgress(id, { label, done, total }, now = Date.now()) {
+  const info = state.install[id] || (state.install[id] = { step: 0 });
+  if (info.label !== label || info.total !== total || !info.seen) info.seen = [];
+  Object.assign(info, { label, done, total });
+  info.seen.push([now, done]);
+  while (info.seen.length > 2 && now - info.seen[0][0] > 30000) info.seen.shift();
+  // The numbers can come before, or without, the line in the console that starts the step.
+  if (/^(Rust|Zomboid) server:/.test(label)) info.step = Math.max(info.step, 1);
+  if (/^(Preparing world settings|Workshop mods)$/.test(label)) info.step = Math.max(info.step, 2);
+}
+
+/** "about 3 minutes left", or nothing while there is too little to go by. */
+function timeLeft(seen, total) {
+  const [[from, had], [to, has]] = [seen[0], seen[seen.length - 1]];
+  if (to - from < 6000 || has <= had) return '';
+  const seconds = (total - has) / ((has - had) / ((to - from) / 1000));
+  if (seconds > 6 * 3600) return '';
+  if (seconds < 50) return 'less than a minute left';
+  const minutes = Math.round(seconds / 60);
+  return minutes < 90 ? `about ${minutes} ${minutes === 1 ? 'minute' : 'minutes'} left` : `about ${Math.round(minutes / 60)} hours left`;
+}
+
+/** What the install bar says: [what it is doing and how far, percent and time left]. */
+function installText({ label, done, total, seen = [] }) {
+  const percent = `${Math.min(100, Math.floor((done / total) * 100))} %`;
+  if (label === 'Mods') return [`${done} of ${total} files`, percent];
+  if (label === 'Workshop mods') return [`${done} of ${total} Workshop mods`, percent];
+  if (label === 'Preparing world settings') return [label, percent];
+  const size = (bytes) => (total >= 1024 ** 3 ? `${(bytes / 1024 ** 3).toFixed(1)} GB` : `${Math.round(bytes / 1048576)} MB`);
+  const what = label === 'Modpack' ? 'the modpack' : String(label || '').replace(/^.*: /, '');
+  const left = /^(Checking|Getting|Putting)/.test(what) ? '' : timeLeft(seen.length ? seen : [[0, 0]], total);
+  return [`${/^(Checking|Getting|Putting|Downloading)/.test(what) ? what : `Downloading ${what}`.trim()} · ${size(done)} of ${size(total)}`, [percent, left].filter(Boolean).join(' · ')];
+}
+
 function renderInstall(id) {
   const info = state.install[id] || { step: 0 };
+  const zb = current() && current().game === 'zomboid';
   $('install-steps').replaceChildren(
-    ...(isRust() ? RUST_INSTALL_STEPS : INSTALL_STEPS).map((label, i) => el('li', { class: i < info.step ? 'done' : i === info.step ? 'active' : '' }, label))
+    ...(isRust() ? RUST_INSTALL_STEPS : zb ? ZOMBOID_INSTALL_STEPS : INSTALL_STEPS).map((label, i) => el('li', { class: i < info.step ? 'done' : i === info.step ? 'active' : '' }, label))
   );
   const bar = $('progress-bar');
   if (info.total) {
     bar.classList.remove('indeterminate');
-    bar.style.width = `${Math.round((info.done / info.total) * 100)}%`;
-    $('progress-label').textContent = info.label === 'Mods'
-      ? `${info.done} of ${info.total} files`
-      : `${formatMb(Math.round(info.done / 1048576))} of ${formatMb(Math.round(info.total / 1048576))}`;
+    bar.style.width = `${Math.min(100, (info.done / info.total) * 100)}%`;
+    $('progress-label').replaceChildren(...installText(info).map((text) => el('span', {}, text)));
   } else {
     bar.classList.add('indeterminate');
     bar.style.width = '';
-    $('progress-label').textContent = '';
+    $('progress-label').textContent = !(isRust() || zb) ? '' : info.step === 0 ? 'This part takes up to a minute.' : info.step === 1 ? 'Connecting to Steam. The download starts in a moment.' : '';
   }
 }
 
@@ -3470,7 +3511,7 @@ function wire() {
   api.onAuthChanged((auth) => { state.auth = auth; if (!$('tab-tools').classList.contains('hidden')) loadTools(); });
   api.onInstall((id, event) => {
     const info = state.install[id] || (state.install[id] = { step: 0 });
-    if (event.progress) Object.assign(info, event.progress);
+    if (event.progress) noteInstallProgress(id, event.progress);
     if (event.message) {
       noteInstallMessage(id, event.message);
       info.total = 0; // a new step started; its byte/file count arrives with the next progress event
