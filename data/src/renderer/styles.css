@@ -405,7 +405,8 @@ input[type=range] { width: 100%; accent-color: var(--accent); }
 
 /* ---------- Per-game parts ---------- */
 html:not([data-game="zomboid"]) .zb-only,
-html:not([data-game="rust"]) .rust-only { display: none !important; }
+html:not([data-game="rust"]) .rust-only,
+html:is([data-game="zomboid"], [data-game="rust"]) .mc-only { display: none !important; }
 /* Accent swatches for every theme's choices */
 .accent-row { flex-wrap: wrap; }
 .accent-swatch.orange span { background: #ff7a1a; }

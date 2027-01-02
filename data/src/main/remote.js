@@ -199,6 +199,11 @@ class RemoteHosts {
     if (link) win.webContents.on('dom-ready', () => {
       if (ownPage(win.webContents.getURL())) win.webContents.executeJavaScript(`window.EZHOST_PLAYERS = ${forPage(this.accounts())}; 0`).catch(() => {});
     });
+    // A saved file is mostly for sending to friends: show where it is, like for servers on this PC.
+    const saved = (_e, item) => item.once('done', (_d, how) => { if (how === 'completed') shell.showItemInFolder(item.getSavePath()); });
+    const pages = win.webContents.session;
+    pages.on('will-download', saved);
+    win.once('closed', () => pages.removeListener('will-download', saved));
     win.webContents.session.setPermissionRequestHandler((_contents, permission, allow) => allow(['notifications', 'clipboard-sanitized-write'].includes(permission)));
     win.on('closed', () => {
       this.windows.delete(address);

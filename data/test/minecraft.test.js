@@ -136,3 +136,104 @@ test('the map reads block names the way 26.3 writes them, and the older way', ()
   assert.equal(blockName({ id: { type: 8, value: 'minecraft:oak_log' }, properties: { type: 10, value: {} } }), 'minecraft:oak_log');
   assert.equal(blockName({ Name: { type: 8, value: 'minecraft:sand' } }), 'minecraft:sand');
 });
+
+test('the Tailscale rule names the ports of every server here, and only those', () => {
+  const servers = { a: { game: 'minecraft', port: 25565 }, b: { game: 'rust', port: 28015 }, c: { game: 'zomboid', port: 16261, udpPort: 16262 }, d: { game: 'rust', port: 28015 } };
+  const ports = ServerManager.prototype.gamePorts.call({
+    list: () => Object.keys(servers).map((id) => ({ id })), gameOf: (id) => servers[id].game, serverPort: (id) => servers[id].port, readConfig: (id) => servers[id],
+  });
+  assert.deepEqual(ports, ['tcp:25565', 'udp:28015', 'udp:16261-16262']);
+});
+
+test('the file for friends holds the modpack, their settings and the server itself', async () => {
+  const { buildFriendPack } = require('../src/engine/friend-pack');
+  const { readNbt, plain } = require('../src/engine/nbt');
+  const dir = tmp();
+  const serverDir = path.join(dir, 'server');
+  fs.mkdirSync(path.join(serverDir, 'mods-disabled'), { recursive: true });
+  const off = jar(path.join(serverDir, 'mods-disabled', 'off.jar'), { 'fabric.mod.json': fabric('off') });
+  const sha1 = (data) => require('crypto').createHash('sha1').update(data).digest('hex');
+  const file = (name, hash, env) => ({ path: `mods/${name}.jar`, hashes: { sha1: hash, sha512: hash }, env, downloads: [`https://cdn.modrinth.com/data/${name}/x.jar`], fileSize: 1 });
+  const base = path.join(dir, 'base.mrpack');
+  jar(base, {
+    'modrinth.index.json': JSON.stringify({ formatVersion: 1, game: 'minecraft', name: 'Pack', versionId: '1', dependencies: { minecraft: '1.21.1', 'fabric-loader': '0.16.0' },
+      files: [file('both', 'a'.repeat(40)), file('serveronly', 'b'.repeat(40), { client: 'unsupported', server: 'required' }), file('off', sha1(off))] }),
+    'overrides/options.txt': 'fov:0.5\n', 'overrides/config/a.txt': 'shared', 'client-overrides/config/a.txt': 'client', 'server-overrides/secret.txt': 'no',
+  });
+  const outFile = path.join(dir, 'out.mrpack');
+  const made = await buildFriendPack({ name: 'Ours', minecraft: '1.21.1', loader: 'fabric', loaderVersion: '0.16.0', serverDir, base, address: '100.64.0.5', outFile, staging: path.join(dir, 'staging') });
+  assert.equal(made.mods, 1);
+  const zip = new AdmZip(outFile);
+  const index = JSON.parse(zip.readAsText('modrinth.index.json'));
+  assert.deepEqual(index.files.map((f) => f.path), ['mods/both.jar']); // not the server's own mod, nor the one switched off
+  assert.deepEqual(index.dependencies, { minecraft: '1.21.1', 'fabric-loader': '0.16.0' });
+  assert.equal(zip.readAsText('overrides/config/a.txt'), 'client');
+  assert.equal(zip.readAsText('overrides/options.txt'), 'fov:0.5\n');
+  assert.equal(zip.getEntry('overrides/secret.txt'), null);
+  assert.deepEqual(plain(readNbt(zip.getEntry('overrides/servers.dat').getData())), { servers: [{ name: 'Ours', ip: '100.64.0.5', acceptTextures: 1 }] });
+  // A plain server without any extras: just the right Minecraft, no mod loader.
+  await buildFriendPack({ name: 'Plain', minecraft: '26.3', loader: 'vanilla', serverDir: path.join(dir, 'none'), address: null, outFile, staging: path.join(dir, 'staging') });
+  assert.deepEqual(JSON.parse(new AdmZip(outFile).readAsText('modrinth.index.json')).dependencies, { minecraft: '26.3' });
+});
+
+test('resource packs are switched on above the ones a modpack uses', () => {
+  const { turnOnPacks, setLine } = require('../src/engine/friend-pack');
+  assert.equal(turnOnPacks('fov:0.5\nresourcePacks:["vanilla","file/Theirs.zip"]\nlang:de\n', ['Ours §6.zip']), 'fov:0.5\nresourcePacks:["vanilla","file/Theirs.zip","file/Ours §6.zip"]\nlang:de\n');
+  assert.equal(turnOnPacks(undefined, ['A.zip']), 'resourcePacks:["vanilla","file/A.zip"]\n');
+  assert.equal(setLine('a=1\n', 'b', '=', 'x'), 'a=1\nb=x\n');
+});
+
+/** A server that knows game rules by the names of one Minecraft version. */
+function ruleServer(rules, props = {}) {
+  const dir = tmp();
+  const m = {
+    config: { installed: true }, props, running: true, asked: [],
+    readConfig: () => m.config, updateConfig: async (id, patch) => Object.assign(m.config, patch), readProperties: () => m.props, serverDir: () => dir,
+    writeProperties: async (id, patch) => Object.assign(m.props, patch), audit: async () => {}, isRunning: () => m.running, players: () => [],
+    rcon: async (id, command) => {
+      m.asked.push(command);
+      const [, name, value] = command.match(/^gamerule (\S+)(?: (\S+))?$/) || [];
+      if (!name) return '';
+      if (!(name in rules)) return `Incorrect argument for command\n...gamerule ${name}<--[HERE]`;
+      if (value !== undefined) rules[name] = value;
+      return `Gamerule ${name} is ${value === undefined ? 'currently' : 'now'} set to: ${rules[name]}`;
+    },
+  };
+  return m;
+}
+
+test('the rules work with the new names, the old names and the old settings file', async () => {
+  const { Controls } = require('../src/engine/controls');
+  const value = (read, key) => (read.rules.find((r) => r.key === key) || {}).value;
+  const now = { keep_inventory: 'false', fire_spread_radius_around_player: '128', raids: 'true', pvp: 'true', players_sleeping_percentage: '100' };
+  const modern = new Controls(ruleServer(now));
+  let read = await modern.set('s', { rules: { keepItems: true, fire: false, pvp: false, oneSleeper: true } });
+  assert.deepEqual(now, { keep_inventory: 'true', fire_spread_radius_around_player: '0', raids: 'true', pvp: 'false', players_sleeping_percentage: '1' });
+  assert.deepEqual(['keepItems', 'fire', 'pvp', 'oneSleeper', 'raids'].map((k) => value(read, k)), [true, false, false, true, true]);
+  assert.equal(value(read, 'locator'), undefined); // this version does not have it
+  const old = { keepInventory: 'false', doFireTick: 'true', disableRaids: 'false' };
+  const server = ruleServer(old, { pvp: 'true' });
+  read = await new Controls(server).set('s', { rules: { keepItems: true, fire: false, raids: false, pvp: false } });
+  assert.deepEqual(old, { keepInventory: 'true', doFireTick: 'false', disableRaids: 'true' });
+  assert.equal(server.props.pvp, 'false');
+  assert.deepEqual(['keepItems', 'fire', 'raids', 'pvp'].map((k) => value(read, k)), [true, false, false, false]);
+});
+
+test('rules changed while the server is off are set when it starts', async () => {
+  const { Controls } = require('../src/engine/controls');
+  const rules = { keep_inventory: 'false', mob_griefing: 'true' };
+  const server = ruleServer(rules);
+  server.running = false;
+  const controls = new Controls(server);
+  const read = await controls.preset('s', 'relaxed');
+  assert.equal(read.rules.find((r) => r.key === 'griefing').value, false);
+  assert.equal(server.props.difficulty, 'easy');
+  assert.deepEqual(server.asked, []);
+  server.running = true;
+  await controls.started('s');
+  assert.deepEqual(rules, { keep_inventory: 'true', mob_griefing: 'false' });
+  assert.deepEqual(server.config.controls.pending, {});
+  await assert.rejects(controls.set('s', { settings: { 'view-distance': '99' } }), /not possible/);
+  await assert.rejects(controls.action('s', 'gather', { player: 'x; op me' }), /Pick a player/);
+  await assert.rejects(controls.action('s', 'constructor'), /Unknown action/);
+});

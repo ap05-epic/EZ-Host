@@ -314,6 +314,7 @@
 
       <nav class="tabs">
         <button class="tab" data-tab="friends">Friends' setup</button>
+        <button class="tab mc-only" data-tab="controls">Controls</button>
         <button class="tab" data-tab="players">Players</button>
         <button class="tab" data-tab="mods">Mods</button>
         <button class="tab" data-tab="world">World</button>
@@ -339,47 +340,36 @@
           <h3>How friends join</h3>
           <div id="rust-join"></div>
         </div>
-        <div class="card">
-          <h3>What your friends' Minecraft needs</h3>
-          <p class="muted">Their game must match the server exactly. Otherwise Minecraft says "Connection Lost" or "missing mods".</p>
+        <div id="friends-file" class="card"></div>
+        <div id="friends-extras" class="card hidden"></div>
+        <div id="friends-plain" class="card hidden"></div>
+
+        <details class="card fold">
+          <summary>CurseForge, and checking a profile</summary>
           <ul id="join-needs" class="needs"></ul>
           <div id="join-modpack-hint" class="muted small hidden"></div>
-        </div>
-
-        <div id="export-card" class="card">
-          <h3>Give your friends the same mods</h3>
-          <div class="row wrap">
-            <button id="export-cf" class="btn btn-primary">Save pack for CurseForge (.zip)</button>
-            <button id="export-mrpack" class="btn">Save for Modrinth App / Prism (.mrpack)</button>
+          <div id="export-card">
+            <h4>For a friend who uses the CurseForge app</h4>
+            <p class="muted small">The same as a .zip, with every mod inside. In CurseForge they click <strong>Create Custom Profile</strong>, then <strong>Import</strong>, and pick it.</p>
+            <div class="row wrap"><button id="export-cf" class="btn" type="button">Save the .zip for CurseForge</button><span id="export-status" class="muted small"></span></div>
           </div>
-          <div id="export-status" class="muted small"></div>
-          <ol class="steps-list">
-            <li>Send the .zip to your friend.</li>
-            <li>In the CurseForge app they open Minecraft, click <strong>Create Custom Profile</strong>, then <strong>Import</strong>, and pick the .zip.</li>
-            <li>They play from that new profile.</li>
-          </ol>
-        </div>
-
-        <div class="card">
-          <h3>Joining in Minecraft</h3>
-          <ol class="steps-list">
-            <li>Wait until the server says <strong>Running</strong>.</li>
-            <li>Open Minecraft from the matching profile.</li>
-            <li>Click <strong>Multiplayer</strong>, then <strong>Add Server</strong>.</li>
-            <li>Paste the address from <strong>Share with friends</strong> into <strong>Server Address</strong>, then click <strong>Done</strong>.</li>
-            <li>Double-click the server to join.</li>
-          </ol>
-        </div>
-
-        <div id="check-card" class="card" data-desktop-only>
-          <h3>Check a profile on this PC</h3>
-          <p class="muted small">See whether one of your CurseForge, Modrinth App or Prism profiles can join this server.</p>
-          <div class="check">
-            <select id="check-profile"></select>
-            <button id="check-btn" class="btn">Check</button>
+          <div id="check-card" data-desktop-only>
+            <h4>Check a profile on this PC</h4>
+            <p class="muted small">See whether one of your CurseForge, Modrinth App or Prism profiles can join this server.</p>
+            <div class="check">
+              <select id="check-profile"></select>
+              <button id="check-btn" class="btn" type="button">Check</button>
+            </div>
+            <div id="check-result" class="check-result hidden"></div>
           </div>
-          <div id="check-result" class="check-result hidden"></div>
-        </div>
+        </details>
+      </div>
+
+      <div id="tab-controls" class="tab-panel hidden">
+        <div id="controls-now" class="card"></div>
+        <div id="controls-play" class="card"></div>
+        <div id="controls-rules" class="card"></div>
+        <div id="controls-later" class="card"></div>
       </div>
 
       <div id="tab-players" class="tab-panel hidden">
@@ -787,22 +777,10 @@
           <div class="grid-2">
             <label>Message shown in the server list <input id="set-motd" type="text" /></label>
             <label>Max players <input id="set-maxplayers" type="number" min="1" max="200" /></label>
-            <label>Difficulty
-              <select id="set-difficulty">
-                <option value="peaceful">Peaceful</option>
-                <option value="easy">Easy</option>
-                <option value="normal">Normal</option>
-                <option value="hard">Hard</option>
-              </select>
-            </label>
             <label>Port <input id="set-port" type="number" min="1024" max="65535" /></label>
             <label>Spawn protection radius <input id="set-spawn-protection" type="number" min="0" max="1000" /></label>
-            <label>Default game mode<select id="set-gamemode"><option value="survival">Survival</option><option value="creative">Creative</option><option value="adventure">Adventure</option><option value="spectator">Spectator</option></select></label>
-            <label><input id="set-pvp" type="checkbox" /> Player versus player damage</label>
-            <label><input id="set-command-blocks" type="checkbox" /> Enable command blocks</label>
-            <label><input id="set-force-gamemode" type="checkbox" /> Force default game mode on join</label>
           </div>
-          <div class="muted small" id="settings-hint">Game settings appear after the server has started once. Changes apply the next time it starts.</div>
+          <div class="muted small" id="settings-hint">These appear after the server has started once. Changes apply the next time it starts.</div>
           <div class="row">
             <button class="btn btn-primary" type="submit">Save</button>
             <span id="settings-saved" class="muted small"></span>
@@ -1006,6 +984,8 @@
   <script src="rust-plugins.js"></script>
   <script src="rust-rules.js"></script>
   <script src="extras.js"></script>
+  <script src="friends.js"></script>
+  <script src="controls.js"></script>
   <script src="app.js"></script>
   <script src="map.js"></script>
   <script src="remote.js"></script>

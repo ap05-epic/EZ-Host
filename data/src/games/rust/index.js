@@ -777,6 +777,7 @@ class RustGame {
       port,
       local: `localhost:${port}`,
       tailscale: tailscale ? `${tailscale}:${port}` : null,
+      gamePorts: this.m.gamePorts(),
       lan: lanAddresses().map(({ adapter, address }) => ({ adapter, address: `${address}:${port}` })),
       openPort: config.rust.openPort !== false,
       listed: Boolean(config.rust.listed),

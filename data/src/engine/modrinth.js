@@ -145,7 +145,7 @@ async function findClientOnlyFiles(sha1Hashes) {
 
 /** Newest version of a mod that works with this loader and Minecraft version, or null. */
 async function getCompatibleVersion(idOrSlug, loader, minecraft) {
-  const params = new URLSearchParams({ loaders: JSON.stringify([loader]), game_versions: JSON.stringify([minecraft]) });
+  const params = new URLSearchParams({ loaders: JSON.stringify([loader].flat()), game_versions: JSON.stringify([minecraft]) });
   const versions = await getJson(`${API}/project/${encodeURIComponent(idOrSlug)}/version?${params}`);
   const v = versions.find((x) => x.version_type === 'release') || versions[0];
   if (!v) return null;
@@ -153,27 +153,48 @@ async function getCompatibleVersion(idOrSlug, loader, minecraft) {
   return {
     projectId: v.project_id,
     versionNumber: v.version_number,
-    file: { url: file.url, filename: file.filename, hashes: file.hashes },
+    file: { url: file.url, filename: file.filename, hashes: file.hashes, size: file.size },
     requiredProjects: (v.dependencies || []).filter((d) => d.dependency_type === 'required' && d.project_id).map((d) => d.project_id),
   };
 }
 
-/** Modrinth project ids of the given jar hashes (sha1), for jars Modrinth knows. */
-async function projectIdsForHashes(sha1Hashes) {
-  if (!sha1Hashes.length) return new Set();
+/** What Modrinth knows about jars, by their sha1: Map of sha1 -> { projectId, file }. */
+async function versionsForHashes(sha1Hashes) {
+  const out = new Map();
+  if (!sha1Hashes.length) return out;
   const { request } = require('./http');
   const res = await request(`${API}/version_files`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ hashes: sha1Hashes, algorithm: 'sha1' }),
   });
-  return new Set(Object.values(await res.json()).map((v) => v.project_id));
+  for (const [sha1, v] of Object.entries(await res.json())) {
+    const file = v.files.find((f) => f.hashes.sha1 === sha1);
+    if (file) out.set(sha1, { projectId: v.project_id, file: { url: file.url, filename: file.filename, hashes: file.hashes, size: file.size } });
+  }
+  return out;
+}
+
+/** Modrinth project ids of the given jar hashes (sha1), for jars Modrinth knows. */
+async function projectIdsForHashes(sha1Hashes) {
+  return new Set([...(await versionsForHashes(sha1Hashes)).values()].map((v) => v.projectId));
+}
+
+const EXTRA_TYPE = { mod: 'mod', pack: 'resourcepack', shader: 'shader' };
+
+/** Search mods, resource packs or shaders that only the player's own game needs. */
+async function searchExtras(kind, query, { minecraft, loader, limit = 20 } = {}) {
+  const facets = [[`project_type:${EXTRA_TYPE[kind]}`]];
+  if (minecraft) facets.push([`versions:${minecraft}`]);
+  if (kind === 'mod') facets.push([`categories:${loader || 'fabric'}`], ['client_side:required', 'client_side:optional'], ['server_side:unsupported', 'server_side:optional']);
+  const data = await getJson(`${API}/search?${new URLSearchParams({ query, facets: JSON.stringify(facets), limit: String(limit), index: query ? 'relevance' : 'downloads' })}`);
+  return data.hits.map((h) => ({ kind, slug: h.slug, title: h.title, description: h.description, iconUrl: h.icon_url || null, downloads: h.downloads }));
 }
 
 /** Several projects at once, by id or slug. */
 async function getProjects(ids) {
   const projects = await getJson(`${API}/projects?ids=${encodeURIComponent(JSON.stringify(ids))}`);
-  return projects.map((p) => ({ id: p.id, slug: p.slug, title: p.title, iconUrl: p.icon_url || null, downloads: p.downloads, gameVersions: p.game_versions || [], loaders: p.loaders || [] }));
+  return projects.map((p) => ({ id: p.id, slug: p.slug, title: p.title, iconUrl: p.icon_url || null, downloads: p.downloads, gameVersions: p.game_versions || [], loaders: p.loaders || [], clientSide: p.client_side, serverSide: p.server_side }));
 }
 
-module.exports = { searchModpacks, getProjects, searchPlugins, getPluginVersion, getProject, getModpackVersions, markRecommended, findClientOnlyFiles, getCompatibleVersion, projectIdsForHashes };
+module.exports = { searchModpacks, getProjects, searchPlugins, getPluginVersion, getProject, getModpackVersions, markRecommended, findClientOnlyFiles, getCompatibleVersion, projectIdsForHashes, versionsForHashes, searchExtras };

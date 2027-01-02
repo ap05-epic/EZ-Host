@@ -19,7 +19,7 @@ const CHANNEL_PERMISSION = {
   'whitelist:status': 'players', 'whitelist:add': 'players', 'whitelist:remove': 'players', 'whitelist:enable': 'players', 'whitelist:deny': 'players',
   'players:details': 'players', 'players:action': 'players', 'map:dimensions': 'server', 'map:regions': 'server', 'map:tile': 'server',
   'map:players': 'players', 'map:forceloaded': 'server', 'map:forceload': 'server', 'servers:joinInfo': 'server', 'servers:clientNeeds': 'server',
-  'servers:exportClientPack': 'server', 'servers:exportMrpack': 'server', 'servers:newAddress': 'settings', 'servers:tunnel': 'server',
+  'servers:exportClientPack': 'server', 'controls:read': 'server', 'controls:set': 'settings', 'controls:preset': 'settings', 'controls:action': 'tools', 'friends:pack': 'server', 'friends:savePack': 'settings', 'friends:search': 'server', 'friends:exportPack': 'server', 'servers:newAddress': 'settings', 'servers:tunnel': 'server',
   'servers:pregen': 'server', 'servers:installChunky': 'settings', 'servers:pregenStart': 'server', 'servers:pregenPause': 'server',
   'servers:pregenContinue': 'server', 'servers:pregenCancel': 'server', 'playit:status': 'server', 'playit:link': 'settings',
   'playit:unlink': 'settings', 'playit:retry': 'settings', 'files:list': 'files', 'files:read': 'files', 'files:write': 'files',
@@ -484,11 +484,20 @@ function createApi({ manager, send, session, desktop }) {
       title: 'Save the pack for CurseForge', name: `${safeFileName(config.name)} (CurseForge).zip`, filters: [{ name: 'CurseForge profile', extensions: ['zip'] }],
     }, (file) => manager.exportClientPack(id, file, { onProgress: (done, total) => session.send('server:export', id, { done, total }) }));
   });
-  handle('servers:exportMrpack', async (id) => {
+  handle('controls:read', (id) => manager.controls.read(id));
+  handle('controls:set', (id, patch) => manager.controls.set(id, patch || {}));
+  handle('controls:preset', (id, preset) => manager.controls.preset(id, preset));
+  handle('controls:action', (id, action, args) => manager.controls.action(id, action, args));
+  handle('friends:pack', (id) => manager.friendPack(id));
+  handle('friends:savePack', (id, patch) => manager.setFriendPack(id, patch || {}));
+  handle('friends:search', (id, kind, query) => manager.searchFriendExtras(id, kind, query));
+  handle('friends:exportPack', async (id) => {
     const config = manager.readConfig(id);
-    return desktop.saveFile({
-      title: 'Save the Modrinth pack', name: `${safeFileName(config.name)}.mrpack`, filters: [{ name: 'Modrinth modpack', extensions: ['mrpack'] }],
-    }, (file) => manager.exportMrpack(id, file));
+    let made = null;
+    const file = await desktop.saveFile({
+      title: 'Save the file for your friends', name: `${safeFileName(config.name)}.mrpack`, filters: [{ name: 'Minecraft pack', extensions: ['mrpack'] }],
+    }, async (out) => { made = await manager.exportFriendPack(id, out); });
+    return file ? { ...made, outFile: undefined, file } : null;
   });
 
   const notify = (kind, title, body) => {

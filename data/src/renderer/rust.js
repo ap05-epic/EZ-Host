@@ -270,7 +270,7 @@ function renderRustOnline() {
           el('div', { class: 'row wrap' }, again,
             c.state === 'shared' ? el('button', { class: 'btn btn-ghost', type: 'button', onclick: () => attempt(() => api.openExternal('https://www.zerotier.com/download/')) }, 'Open the ZeroTier website') : null)),
     good && useLink && !invite.reachable ? el('p', { class: 'muted small' }, `Your router did not open the invite page (TCP ${info.port}). If the link does not open for a friend, send them the line for the F1 console instead.`) : null,
-    info.tailscale ? rustTailscale(info.tailscale) : null,
+    info.tailscale ? rustTailscale(info) : null,
     renderRustFirewall(info),
     unsure || !info.openPort ? rustPortSteps(info) : null,
     rustPhone(info));
@@ -297,23 +297,23 @@ function rustPhone(info) {
 }
 
 /** The way in that needs no open port at all. */
-function rustTailscale(address) {
-  const command = `client.connect ${address}`;
+function rustTailscale(info) {
+  const command = `client.connect ${info.tailscale}`;
   return el('div', {},
     el('div', { class: 'address' }, el('span', { class: 'who' }, 'Over Tailscale, press F1 and paste'), el('code', {}, command), copyButton(command)),
     el('p', { class: 'muted small' }, `Works for you, and for friends you share ${REMOTE ? PLACE : 'this PC'} with in Tailscale. Your router stays closed.`),
-    tailscaleLimit(address));
+    tailscaleLimit(info.gamePorts));
 }
 
-/** Sharing opens everything on that computer to a friend, so this is the rule that leaves only the game. */
-function tailscaleLimit(address) {
+/** Sharing opens everything on that computer to a friend, so this is the rule that leaves only the games. */
+function tailscaleLimit(ports) {
   const rules = `"grants": [
   {"src": ["autogroup:member", "autogroup:tagged"], "dst": ["*"], "ip": ["*"]},
-  {"src": ["autogroup:shared"], "dst": ["*"], "ip": ["udp:${address.split(':').pop()}"]}
+  {"src": ["autogroup:shared"], "dst": ["*"], "ip": ${JSON.stringify(ports).replaceAll(',', ', ')}}
 ],`;
   return el('details', { class: 'lan' },
-    el('summary', {}, 'Before you share it: let friends reach the game and nothing else'),
-    el('p', { class: 'muted small' }, `Somebody you share ${REMOTE ? PLACE : 'this PC'} with can normally reach everything it offers in Tailscale. Open the Access controls page in Tailscale, and put this in place of the "grants" part that lets everybody reach everything ("src": ["*"]). Your own devices keep working as before.`),
+    el('summary', {}, `Before you share it: let friends reach the ${ports.length > 1 ? 'games' : 'game'} and nothing else`),
+    el('p', { class: 'muted small' }, `Somebody you share ${REMOTE ? PLACE : 'this PC'} with can normally reach everything it offers in Tailscale. Open the Access controls page in Tailscale, and put this in place of the "grants" part that lets everybody reach everything ("src": ["*"]). Your own devices keep working as before. If you make another server later, look here again: its port is then in the list too.`),
     el('pre', { class: 'small' }, rules),
     copyButton(rules));
 }

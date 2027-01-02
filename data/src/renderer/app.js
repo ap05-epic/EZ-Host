@@ -1189,14 +1189,14 @@ function renderZomboidJoin() {
   if (!s || s.game !== 'zomboid') return;
   const t = state.tunnels[s.id] || {};
   const info = state.join[s.id];
-  const address = t.address || (info && ((info.lan[0] && info.lan[0].address) || info.local)) || '';
+  const address = t.address || (info && (info.tailscale || (info.lan[0] && info.lan[0].address) || info.local)) || '';
   const cut = address.lastIndexOf(':');
   const ip = cut > 0 ? address.slice(0, cut) : address;
   const port = cut > 0 ? address.slice(cut + 1) : String(s.port || 16261);
   const box = (label, value) => el('div', { class: 'zb-join-box' }, el('span', { class: 'muted small' }, label),
     el('div', { class: 'row' }, el('code', {}, value || '—'), value ? copyButton(value) : null));
   fill($('zb-join'),
-    t.address ? null : el('p', { class: 'muted small' }, 'Set up the online address above so friends outside your home can join. Until then this is your home-network address.'),
+    t.address ? null : info && info.tailscale ? el('p', { class: 'muted small' }, `This is the private Tailscale address. Friends need Tailscale, and you share ${REMOTE ? PLACE : 'this PC'} with them there once.`) : el('p', { class: 'muted small' }, 'Set up the online address above so friends outside your home can join. Until then this is your home-network address.'),
     el('div', { class: 'zb-join-boxes' }, box('IP', ip), box('Port', port)),
     el('ol', { class: 'zb-join-steps' },
       el('li', {}, 'Open Project Zomboid and click ', el('strong', {}, 'Join'), '.'),
@@ -1260,7 +1260,18 @@ function renderOnlineBox() {
   } else {
     content = el('p', { class: 'muted' }, 'Start the server to get its online address. Each server gets its own.');
   }
-  $('online-box').replaceChildren(content);
+  const info = state.join[s.id];
+  if (!info || !info.tailscale) $('online-box').replaceChildren(content);
+  else {
+    // The private way first. A public address stays possible, one click further.
+    const open = $('online-box').querySelector('details.public');
+    $('online-box').replaceChildren(
+      el('div', { class: 'address-big' }, el('code', {}, info.tailscale), copyButton(info.tailscale)),
+      el('p', { class: 'muted small' }, `Private, over Tailscale: works for you, and for friends you share ${REMOTE ? PLACE : 'this PC'} with there. Your router stays closed and nothing is public.`),
+      tailscaleLimit(info.gamePorts),
+      t.address ? content : el('details', { class: 'lan public', open: (open && open.open) || p.state === 'linking' ? '' : null },
+        el('summary', {}, 'Or give it a public address that works without Tailscale'), content));
+  }
 
   $('playit-settings-text').textContent = p.linked
     ? `${PLACE_START} is linked to playit.gg. Disconnecting removes the link from here only.`
@@ -2543,7 +2554,7 @@ async function deleteServer(s) {
 
 function switchTab(name) {
   document.querySelectorAll('.tab').forEach((t) => t.classList.toggle('active', t.dataset.tab === name));
-  for (const tab of ['friends', 'players', 'mods', 'world', 'rules', 'console', 'backups', 'files', 'tools', 'settings']) $(`tab-${tab}`).classList.toggle('hidden', name !== tab);
+  for (const tab of ['friends', 'controls', 'players', 'mods', 'world', 'rules', 'console', 'backups', 'files', 'tools', 'settings']) $(`tab-${tab}`).classList.toggle('hidden', name !== tab);
   const rust = isRust();
   $('view-server').classList.toggle('wide', rust && ['world', 'players'].includes(name));
   $('view-server').classList.toggle('rust-map-open', rust && name === 'world');
@@ -2582,6 +2593,8 @@ function switchTab(name) {
   if (name === 'backups') loadBackupsTasks();
   if (name === 'files') loadFiles();
   if (name === 'friends') loadFriends();
+  if (name === 'controls') Controls.open(state.selectedId);
+  else Controls.close();
   if (name === 'console') $('console').scrollTop = $('console').scrollHeight;
   clearInterval(state.metricsTimer);
   if (name === 'tools') {
@@ -2846,7 +2859,7 @@ async function loadCohostUi() {
   for (const id of ['status-lan', 'live-status-start', 'live-status-stop', 'live-status-open', 'live-status-copy']) $(id).classList.toggle('hidden', !hasPermission('settings'));
   $('disk-warning-limit').parentElement.classList.toggle('hidden', !hasPermission('settings'));
   $('disk-warning-save').classList.toggle('hidden', !hasPermission('settings'));
-  const tabPermissions = { friends: 'server', players: 'players', world: 'server', rules: 'settings', console: 'console', backups: 'backups', files: 'files', settings: 'settings' };
+  const tabPermissions = { friends: 'server', controls: 'server', players: 'players', world: 'server', rules: 'settings', console: 'console', backups: 'backups', files: 'files', settings: 'settings' };
   for (const button of document.querySelectorAll('.tab')) {
     const permission = tabPermissions[button.dataset.tab];
     button.classList.toggle('hidden', Boolean(permission && !hasPermission(permission)));
@@ -2975,6 +2988,7 @@ async function loadFriends() {
   const id = state.selectedId;
   const s = current();
   if (!s) return;
+  Friends.open(id);
   $('check-result').classList.add('hidden');
   $('export-status').textContent = '';
   const needsList = $('join-needs');
@@ -2995,12 +3009,7 @@ async function loadFriends() {
       );
     }
   }
-  const vanilla = s.source && s.source.type === 'vanilla';
-  $('export-card').classList.toggle('hidden', vanilla);
-  $('check-card').classList.toggle('hidden', vanilla);
-  $('export-mrpack').classList.toggle('hidden', !s.source || s.source.type === 'profile');
   $('export-cf').disabled = !s.installed;
-  $('export-mrpack').disabled = !s.installed;
 
   const mp = s.source && s.source.modpack;
   $('join-modpack-hint').classList.toggle('hidden', !mp);
@@ -3028,15 +3037,14 @@ async function checkProfile() {
   ];
   if (result.missing.length) items.push(el('details', {}, el('summary', {}, 'Show missing mods'), el('ul', {}, result.missing.map((m) => el('li', {}, m)))));
   if (result.extra.length) items.push(el('details', {}, el('summary', {}, `${result.extra.length} extra mod(s) in the profile (usually fine)`), el('ul', {}, result.extra.map((m) => el('li', {}, m)))));
-  items.push(el('strong', {}, result.ready ? 'This profile can join the server.' : 'This profile can\'t join yet. Save the pack for CurseForge and import it as a new profile.'));
+  items.push(el('strong', {}, result.ready ? 'This profile can join the server.' : 'This profile can\'t join yet. Save the file above and open it, or import the CurseForge .zip as a new profile.'));
   $('check-result').replaceChildren(...items);
   $('check-result').classList.remove('hidden');
 }
 
-async function exportPack(kind) {
-  const id = state.selectedId;
-  $('export-status').textContent = kind === 'cf' ? 'Building the pack…' : '';
-  const file = await attempt(() => (kind === 'cf' ? api.exportClientPack(id) : api.exportMrpack(id)));
+async function exportPack() {
+  $('export-status').textContent = 'Collecting the mods…';
+  const file = await attempt(() => api.exportClientPack(state.selectedId));
   $('export-status').textContent = file ? `Saved to ${file}` : '';
 }
 
@@ -3121,13 +3129,8 @@ async function loadSettings() {
   $('set-motd').value = props.motd || '';
   $('set-maxplayers').value = props['max-players'] || '';
   $('set-port').value = props['server-port'] || '';
-  $('set-difficulty').value = props.difficulty || 'easy';
   $('set-spawn-protection').value = props['spawn-protection'] || '16';
-  $('set-gamemode').value = props.gamemode || 'survival';
-  $('set-pvp').checked = props.pvp !== 'false';
-  $('set-command-blocks').checked = props['enable-command-block'] === 'true';
-  $('set-force-gamemode').checked = props['force-gamemode'] === 'true';
-  for (const id of ['set-motd', 'set-maxplayers', 'set-port', 'set-difficulty', 'set-spawn-protection', 'set-gamemode', 'set-pvp', 'set-command-blocks', 'set-force-gamemode']) $(id).disabled = !has;
+  for (const id of ['set-motd', 'set-maxplayers', 'set-port', 'set-spawn-protection']) $(id).disabled = !has;
   $('settings-hint').classList.toggle('hidden', has);
   $('settings-saved').textContent = '';
   renderOnlineBox();
@@ -3142,12 +3145,7 @@ async function saveSettings(event) {
       const port = Number($('set-port').value);
       const maxPlayers = Number($('set-maxplayers').value);
       const spawnProtection = Number($('set-spawn-protection').value);
-      const patch = {
-        motd: $('set-motd').value.replace(/[\r\n]/g, ' '), difficulty: $('set-difficulty').value,
-        gamemode: $('set-gamemode').value, pvp: String($('set-pvp').checked),
-        'enable-command-block': String($('set-command-blocks').checked),
-        'force-gamemode': String($('set-force-gamemode').checked),
-      };
+      const patch = { motd: $('set-motd').value.replace(/[\r\n]/g, ' ') };
       if (Number.isInteger(port) && port >= 1024 && port <= 65535) patch['server-port'] = port;
       if (Number.isInteger(maxPlayers) && maxPlayers > 0) patch['max-players'] = maxPlayers;
       if (Number.isInteger(spawnProtection) && spawnProtection >= 0 && spawnProtection <= 1000) patch['spawn-protection'] = spawnProtection;
@@ -3325,8 +3323,7 @@ function wire() {
     if (saved !== undefined) $('file-editor-status').textContent = 'Saved';
   };
   $('check-btn').onclick = checkProfile;
-  $('export-cf').onclick = () => exportPack('cf');
-  $('export-mrpack').onclick = () => exportPack('mrpack');
+  $('export-cf').onclick = exportPack;
   $('settings-form').onsubmit = saveSettings;
   $('software-form').onsubmit = async (e) => {
     e.preventDefault();
@@ -3538,6 +3535,7 @@ function wire() {
       renderServer(s);
       if (isRust()) refreshRustTab();
       else if (!$('tab-world').classList.contains('hidden')) loadWorld();
+      else if (!$('tab-controls').classList.contains('hidden')) Controls.reload();
     }
   });
   wireRust();
@@ -3611,6 +3609,7 @@ function wire() {
   api.onTunnel((id, t) => {
     state.tunnels[id] = t;
     if (id === state.selectedId) renderOnlineBox();
+    Friends.refresh(id);
   });
   api.onExport((id, p) => {
     if (id === state.selectedId) $('export-status').textContent = `Building the pack… ${p.done} of ${p.total} files`;

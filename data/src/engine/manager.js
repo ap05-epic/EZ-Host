@@ -11,7 +11,7 @@ const { execFile } = require('child_process');
 
 const { dataPaths } = require('./paths');
 const { download, getJson, fileHash } = require('./http');
-const { lanAddresses } = require('./network');
+const { lanAddresses, tailscaleAddress } = require('./network');
 const { freeMemoryMb } = require('./memory');
 const modrinth = require('./modrinth');
 const { installMrpack } = require('./mrpack');
@@ -21,10 +21,12 @@ const { installLoader, newestLoader } = require('./loaders');
 const { ServerProcess } = require('./server-process');
 const launchers = require('./launchers');
 const clientPack = require('./client-pack');
+const friendPack = require('./friend-pack');
 const { pruneClientOnlyMods, readPluginInfo } = require('./mod-metadata');
 const picks = require('./minecraft-picks');
 const { Playit } = require('./playit');
 const { Rcon } = require('./rcon');
+const { Controls } = require('./controls');
 const playersLib = require('./players');
 const { parseSnbt, plain: plainNbt } = require('./nbt');
 const worldMap = require('./world-map');
@@ -139,6 +141,7 @@ class ServerManager extends EventEmitter {
     this.schedulerTimer.unref();
     this.shuttingDown = false;
     this.mapRenderer = new worldMap.MapRenderer();
+    this.controls = new Controls(this); // rules and one-tap actions of Minecraft servers
     this.playerSaves = new Map(); // server id -> when players were last saved for the Players tab
     this.zomboid = new ZomboidGame(this);
     this.rust = new RustGame(this);
@@ -642,7 +645,15 @@ class ServerManager extends EventEmitter {
     const config = this.readConfig(id);
     if (!config.installed) throw new Error('Server is not installed yet');
     if (config.source.type === 'vanilla') {
-      return { minecraft: config.minecraft, loader: 'vanilla', loaderVersion: null, mods: [] };
+      const plain = { minecraft: config.minecraft, loader: 'vanilla', loaderVersion: null, mods: [] };
+      if (!config.loader || config.loader === 'vanilla') return plain;
+      // Switched to a mod loader later: friends need it once a mod does not run on the server alone.
+      const added = await friendPack.addedMods(this.serverDir(id)).catch(() => null);
+      if (!added || !added.needed) return plain;
+      return {
+        ...plain, loader: config.loader, loaderVersion: config.loaderVersion,
+        mods: [...added.entries.map((e) => ({ fileName: path.basename(e.path), sha1: e.hashes.sha1 })), ...added.jars.map((f) => ({ fileName: path.basename(f), sha1: '' }))],
+      };
     }
     if (config.source.type === 'profile') {
       return {
@@ -665,43 +676,141 @@ class ServerManager extends EventEmitter {
     return clientPack.compareProfile(await this.clientNeeds(id), launchers.findProfile(profileId));
   }
 
-  /**
-   * Write a CurseForge-importable zip with everything a player's game needs
-   * for this server. `onProgress(done, total)` reports files copied.
-   */
+  /** The same as a zip for the CurseForge app, with every mod inside. `onProgress(done, total)` reports files copied. */
   async exportClientPack(id, outFile, { onProgress } = {}) {
     const config = this.readConfig(id);
     const staging = path.join(this.paths.cache, 'export', id);
-    const common = {
-      name: config.name,
-      version: config.packVersion,
-      minecraft: config.minecraft,
-      loader: config.loader,
-      loaderVersion: config.loaderVersion,
-      outFile,
-      staging,
-    };
-    if (config.source.type === 'profile') {
-      if (!fs.existsSync(config.source.gameDir)) {
-        throw new Error(`The ${config.source.launcherName} profile "${config.source.profileName}" is no longer on this PC`);
-      }
-      return clientPack.buildCurseForgeZip({
-        ...common,
-        addFiles: (overrides) => clientPack.addProfileFiles(config.source.gameDir, overrides),
+    const friends = path.join(this.paths.cache, 'export', `${id}.mrpack`);
+    const made = await this.exportFriendPack(id, friends);
+    try {
+      return await clientPack.buildCurseForgeZip({
+        name: config.name, version: config.packVersion, minecraft: made.minecraft, loader: made.loader, loaderVersion: made.loaderVersion, outFile, staging,
+        addFiles: (overrides) => clientPack.addMrpackClientFiles(friends, overrides, path.join(this.paths.cache, 'files'), onProgress),
       });
+    } finally {
+      await fsp.rm(friends, { force: true });
     }
-    const packFile = await this.ensurePackFile(id);
-    return clientPack.buildCurseForgeZip({
-      ...common,
-      addFiles: (overrides) =>
-        clientPack.addMrpackClientFiles(packFile, overrides, path.join(this.paths.cache, 'files'), onProgress),
-    });
   }
 
-  /** Copy the original .mrpack, for Modrinth App or Prism players. */
-  async exportMrpack(id, outFile) {
-    await fsp.copyFile(await this.ensurePackFile(id), outFile);
-    return outFile;
+  // ---------- one file for friends (Minecraft) ----------
+
+  /** The ways to this server, the private one first: [{ kind, address }]. */
+  friendAddresses(id) {
+    const { port, tailscale, lan } = this.joinInfo(id);
+    const tunnel = this.tunnels.get(id);
+    const open = (tunnel && tunnel.address) || this.readConfig(id).address;
+    // Minecraft knows its usual port, so a short address is enough there.
+    const short = (address) => (port === 25565 ? address.replace(/:25565$/, '') : address);
+    return [
+      tailscale ? { kind: 'tailscale', address: short(tailscale) } : null,
+      open ? { kind: 'public', address: open } : null,
+      ...lan.slice(0, 1).map(({ address }) => ({ kind: 'home', address: short(address) })),
+    ].filter(Boolean);
+  }
+
+  /** What goes into the file, with nothing looked up online. */
+  friendChoices(id) {
+    const config = this.readConfig(id);
+    if (this.gameOf(id) !== 'minecraft') throw new Error('This is for Minecraft servers');
+    const saved = config.friendPack || {};
+    const ownSet = ['modrinth', 'file', 'profile'].includes(config.source.type);
+    const addresses = this.friendAddresses(id);
+    const chosen = addresses.find((a) => a.kind === saved.address) || addresses[0] || null;
+    return {
+      loader: config.loader && config.loader !== 'vanilla' ? config.loader : 'fabric',
+      extras: saved.extras || (ownSet ? [] : friendPack.EXTRAS.filter((x) => x.start).map((x) => x.id)),
+      added: saved.added || [],
+      addresses,
+      addressKind: saved.custom && saved.address === 'custom' ? 'custom' : chosen && chosen.kind,
+      address: saved.custom && saved.address === 'custom' ? saved.custom : chosen && chosen.address,
+      custom: saved.custom || '',
+      offer: saved.offer || null,
+      modpack: ownSet,
+    };
+  }
+
+  /** Everything the "One file for your friends" card shows. */
+  async friendPack(id) {
+    const config = this.readConfig(id);
+    const choices = this.friendChoices(id);
+    if (!config.installed) return { ...choices, installed: false, extras: [] };
+    const available = await friendPack.availableExtras(choices.loader, config.minecraft);
+    const url = this.readProperties(id)['resource-pack'] || '';
+    return {
+      ...choices, installed: true, minecraft: config.minecraft, serverLoader: config.loader || 'vanilla',
+      extras: available.map(({ id: extra, title, group, why }) => ({ id: extra, title, group, why, on: choices.extras.includes(extra) })),
+      // A modpack can bring its own; that one is not ours to change.
+      offerLocked: Boolean(url) && !choices.offer,
+      offers: [
+        ...available.filter((x) => x.packs && !x.mods && x.packs.length === 1).map((x) => ({ slug: x.packs[0], title: x.title })),
+        ...choices.added.filter((x) => x.kind === 'pack').map(({ slug, title }) => ({ slug, title })),
+      ],
+    };
+  }
+
+  /** Change what goes into the file: { extras, added, address, custom, offer }. */
+  async setFriendPack(id, patch = {}) {
+    const config = this.readConfig(id);
+    const next = { ...(config.friendPack || {}) };
+    if (Array.isArray(patch.extras)) next.extras = friendPack.EXTRAS.map((x) => x.id).filter((x) => patch.extras.includes(x));
+    if (Array.isArray(patch.added)) {
+      next.added = patch.added.slice(0, 60).map((x) => ({ kind: String(x.kind), slug: String(x.slug), title: String(x.title || x.slug).slice(0, 100), iconUrl: /^https:\/\/cdn\.modrinth\.com\//.test(x.iconUrl) ? x.iconUrl : null }))
+        .filter((x) => ['mod', 'pack', 'shader'].includes(x.kind) && /^[\w!@$()`.+,"\-']{1,64}$/.test(x.slug));
+    }
+    if (['tailscale', 'public', 'home', 'custom'].includes(patch.address)) next.address = patch.address;
+    if (typeof patch.custom === 'string') {
+      const custom = patch.custom.trim();
+      if (custom && !/^[A-Za-z0-9.:[\]_-]{1,120}$/.test(custom)) throw new Error('That does not look like a server address');
+      next.custom = custom;
+    }
+    if (patch.offer !== undefined) next.offer = await this.offerResourcePack(id, patch.offer);
+    await this.updateConfig(id, { friendPack: next });
+    return this.friendPack(id);
+  }
+
+  /** Have the server offer a resource pack to everybody who joins, also with the plain game. Null takes it back. */
+  async offerResourcePack(id, slug) {
+    const config = this.readConfig(id);
+    const before = (config.friendPack || {}).offer;
+    if (!slug) {
+      if (before) await this.writeProperties(id, { 'resource-pack': '', 'resource-pack-sha1': '', 'resource-pack-prompt': '' });
+      return null;
+    }
+    if (this.readProperties(id)['resource-pack'] && !before) throw new Error('This modpack already sends its own resource pack to everyone');
+    const version = await friendPack.findFile('pack', String(slug), 'minecraft', config.minecraft);
+    if (!version) throw new Error(`There is no version of it for Minecraft ${config.minecraft}`);
+    await this.writeProperties(id, {
+      // server.properties is read like Java's own settings files, where these two mean something.
+      'resource-pack': new URL(version.file.url).href.replace(/([:=])/g, '\\$1'),
+      'resource-pack-sha1': version.file.hashes.sha1,
+      'resource-pack-prompt': '',
+    });
+    return String(slug);
+  }
+
+  /** Mods, resource packs or shaders to add to the friends' file. */
+  async searchFriendExtras(id, kind, query) {
+    if (!['mod', 'pack', 'shader'].includes(kind)) throw new Error('Unknown kind');
+    return modrinth.searchExtras(kind, String(query || '').slice(0, 100), { minecraft: this.readConfig(id).minecraft, loader: this.friendChoices(id).loader });
+  }
+
+  /** Write the file friends open (.mrpack). Returns what is in it. */
+  async exportFriendPack(id, outFile) {
+    const config = this.readConfig(id);
+    if (!config.installed) throw new Error('Server is not installed yet');
+    const choices = this.friendChoices(id);
+    const { type } = config.source;
+    if (type === 'profile' && !fs.existsSync(config.source.gameDir)) throw new Error(`The ${config.source.launcherName} profile "${config.source.profileName}" is no longer on this PC`);
+    const extras = friendPack.EXTRAS.filter((x) => choices.extras.includes(x.id)).flatMap(friendPack.filesOf);
+    return friendPack.buildFriendPack({
+      name: config.name, minecraft: config.minecraft, loader: config.loader, loaderVersion: config.loaderVersion,
+      serverDir: this.serverDir(id),
+      base: ['modrinth', 'file'].includes(type) ? await this.ensurePackFile(id) : null,
+      gameDir: type === 'profile' ? config.source.gameDir : null,
+      // What the server offers by itself does not have to be in the file as well.
+      picks: [...extras, ...choices.added].filter((p) => p.kind !== 'pack' || p.slug !== choices.offer),
+      address: choices.address, outFile, staging: path.join(this.paths.cache, 'export', `${id}-friends`),
+    });
   }
 
   /** 'minecraft', 'zomboid' or 'rust'. */
@@ -727,7 +836,20 @@ class ServerManager extends EventEmitter {
     const props = minecraft ? this.readProperties(id) : {};
     const port = minecraft ? Number(props['server-port']) || 25565 : Number(this.readConfig(id).port);
     const lan = lanAddresses().map(({ adapter, address }) => ({ adapter, address: `${address}:${port}` }));
-    return { port, local: `localhost:${port}`, lan };
+    const tailscale = tailscaleAddress();
+    return { port, local: `localhost:${port}`, lan, tailscale: tailscale ? `${tailscale}:${port}` : null, gamePorts: this.gamePorts() };
+  }
+
+  /** What players use to reach the servers here, as Tailscale writes it: ["tcp:25565", "udp:28015"]. */
+  gamePorts() {
+    const ports = this.list().flatMap(({ id }) => {
+      const game = this.gameOf(id);
+      if (game === 'minecraft') return [`tcp:${this.serverPort(id)}`];
+      const { port, udpPort } = this.readConfig(id);
+      if (game === 'rust' || !udpPort) return [`udp:${port}`];
+      return udpPort === port + 1 ? [`udp:${port}-${udpPort}`] : [`udp:${port}`, `udp:${udpPort}`];
+    });
+    return [...new Set(ports)];
   }
 
   /** The user agreed to https://aka.ms/MinecraftEULA in the app. */
@@ -847,6 +969,7 @@ class ServerManager extends EventEmitter {
           const stableTimer = setTimeout(() => this.crashRetries.delete(id), 5 * 60 * 1000);
           if (stableTimer.unref) stableTimer.unref();
           this.crashStableTimers.set(id, stableTimer);
+          this.controls.started(id).catch((err) => this.emit('console', id, { text: `The rules changed while the server was off could not be set: ${err.message}`, stream: 'system' }));
         } else if (status === 'stopping' || status === 'stopped') {
           clearTimeout(this.crashStableTimers.get(id));
           this.crashStableTimers.delete(id);
@@ -1390,6 +1513,7 @@ class ServerManager extends EventEmitter {
       'enable-rcon': 'true',
       'rcon.port': port + 10000,
       'rcon.password': rconPassword,
+      'rcon.ip': '127.0.0.1', // Paper keeps its control port to this computer; the others ignore the line
       'broadcast-rcon-to-ops': 'false',
     });
     if (config.port !== port || config.rconPassword !== rconPassword) await this.updateConfig(id, { port, rconPassword });
