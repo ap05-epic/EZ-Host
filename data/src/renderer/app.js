@@ -490,8 +490,8 @@ async function chooseVanilla({ plugins = null } = {}) {
 
 // ---------- Project Zomboid: new server ----------
 
-const zbCard = ({ title, sub, tags = [], image = null, glyph = '☣', label = 'Project Zomboid', selected = false, onclick }) =>
-  el('button', { class: `pack-card${selected ? ' selected' : ''}`, type: 'button', onclick },
+const zbCard = ({ title, sub, tags = [], image = null, glyph = '☣', label = 'Project Zomboid', selected = false, whole = false, onclick }) =>
+  el('button', { class: `pack-card${selected ? ' selected' : ''}${whole ? ' whole' : ''}`, type: 'button', onclick },
     image ? el('img', { src: image, alt: '' }) : el('div', { class: 'icon-fallback' }, glyph),
     el('div', {}, el('div', { class: 'launcher' }, label), el('div', { class: 'title' }, title), el('div', { class: 'desc' }, sub),
       el('div', { class: 'tags' }, tags.filter(Boolean).map((t) => el('span', { class: 'tag' }, t)))));
@@ -551,6 +551,7 @@ function collectionCards(list, selectedId, onPick) {
     image: c.preview,
     label: c.mods ? 'Our pick' : c.why ? 'Good collection' : 'Workshop collection',
     selected: selectedId === c.id,
+    whole: Boolean(c.why),
     onclick: () => onPick(c),
   }));
 }
@@ -691,7 +692,7 @@ async function addCollection(c) {
   const s = current();
   if (!s) return;
   if (s.status !== 'stopped') return toast('Stop the server before adding mods', true);
-  const ok = await confirmDialog(c.items === 1 ? `Download and turn on "${c.title}"?` : `Download and turn on the ${c.items} items in "${c.title}"? Mods already on stay on.`, { title: c.items === 1 ? 'Add mod' : 'Add collection', confirmText: c.items === 1 ? 'Add mod' : 'Add mods', danger: false });
+  const ok = await confirmDialog(c.items === 1 ? `Download and turn on "${c.title}"?` : `Download and turn on the ${c.items} items in "${c.title}"?${c.note ? ` Good to know: ${c.note}` : ''} Mods already on stay on.`, { title: c.items === 1 ? 'Add mod' : 'Add collection', confirmText: c.items === 1 ? 'Add mod' : 'Add mods', danger: false });
   if (!ok) return;
   toast(`Adding "${c.title}". Progress shows in the Console tab.`);
   const r = await attempt(() => api.installZomboidCollection(s.id, c.id));

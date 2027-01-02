@@ -41,7 +41,8 @@ The release also has an **`EZ-Host-portable-<version>.zip`**. Unzip it anywhere 
    - **Project Zomboid:** a brand-new world with one of the game's presets, a copy of a server you host in-game, and your Steam Workshop collections.
    - **Rust:** a style of play (for example "Two friends": twice the scientists, a fuller island, faster gathering and short nights), a map size, and who is the admin. The first start builds the map, which takes a few minutes. Scientists arrive at the landmarks a few minutes after that.
 3. Press **Start server**.
-4. **Minecraft and Zomboid:** click **Connect playit.gg** once (free) to get an online address. Send it to your friends and they join from anywhere. **Rust:** click **Copy link** and send it. Your friends open the page, press **Join with Steam**, and they're in (see [Rust and your router](#rust-and-your-router)).
+4. Bring your friends in. With [Tailscale](https://tailscale.com) on the server, EZ Host shows a private address that needs no open port. Otherwise:
+   **Minecraft and Zomboid:** click **Connect playit.gg** once (free) to get an online address. Send it to your friends and they join from anywhere. **Rust:** click **Copy link** and send it. Your friends open the page, press **Join with Steam**, and they're in (see [Rust and your router](#rust-and-your-router)).
 
 ## Supported games
 
@@ -55,6 +56,9 @@ The release also has an **`EZ-Host-portable-<version>.zip`**. Unzip it anywhere 
 
 - **One app for every server.** Each game has its own section, with its own servers, settings and tools.
 - **Friends join from anywhere.** Minecraft and Zomboid servers get their own online address through [playit.gg](https://playit.gg), without port forwarding. Rust friends get an invite link: a page with one Join button, which also puts them on your friends-only list. They connect straight to your PC, and EZ Host opens the port on your router when the router allows it.
+- **One file for your Minecraft friends.** It holds the server's mods, the resource packs and shaders you chose, and the server itself. They open it once in the free [Modrinth App](https://modrinth.com/app) and get an icon that starts Minecraft straight into your server. You can also offer a resource pack to everybody who joins.
+- **Everything about a Minecraft world on one tab.** Time, weather, difficulty, healing, messages and 20 rules such as "Keep your items when you die", in plain words and while people play.
+- **A good start for every game.** Modpacks, plugins and mods that were started together on a real server, with a first set to install in one click. For Zomboid also Steam collections: pick one, or paste a link.
 - **Mods without the headache.** Turn mods on and off and see conflicts and missing requirements. Bad mods are switched off automatically if a server crashes. For Rust, search all uMod plugins, change their settings and choose who may use them, without restarting the server.
 - **Players at a glance.** See who's online, where they are on the map, and edit them: give items (type any part of a name), heal, teleport, ban and more.
 - **It tells you what's wrong.** Startup progress, plain-language errors, and automatic retries for things like Steam hiccups.
@@ -65,6 +69,10 @@ The release also has an **`EZ-Host-portable-<version>.zip`**. Unzip it anywhere 
 <p align="center">
   <img src="../data/docs/screenshots/zomboid-map.png" width="49%" alt="Project Zomboid map with players" />
   <img src="../data/docs/screenshots/zomboid-players.png" width="49%" alt="Editing a Project Zomboid player" />
+</p>
+<p align="center">
+  <img src="../data/docs/screenshots/minecraft-friends.png" width="49%" alt="One file for your Minecraft friends, with the steps they follow" />
+  <img src="../data/docs/screenshots/minecraft-controls.png" width="49%" alt="Time, weather, difficulty and rules of a Minecraft world" />
 </p>
 <p align="center">
   <img src="../data/docs/screenshots/rust-map.png" width="49%" alt="Live Rust map with players, places and events" />
