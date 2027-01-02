@@ -400,10 +400,8 @@ class ZomboidGame {
   }
 
   async previewCollection(link) {
-    const id = workshop.parseCollectionLink(link);
-    const items = await workshop.collectionItems(id);
-    const details = await workshop.itemDetails([id]);
-    return { id, title: (details.get(id) || {}).title || `Collection ${id}`, items: items.length };
+    const found = await workshop.readLink(link);
+    return { ...found, items: found.items.length };
   }
 
   /**
@@ -411,9 +409,8 @@ class ZomboidGame {
    * (anonymously), read their mod IDs, and add them to Mods= and WorkshopItems=.
    */
   async applyCollection(id, collectionLink, { log = () => {}, progress = () => {} } = {}) {
-    const collectionId = workshop.parseCollectionLink(collectionLink);
-    log('Reading the Workshop collection...');
-    return this.applyItems(id, await workshop.collectionItems(collectionId), { log, progress });
+    log('Reading the Workshop page...');
+    return this.applyItems(id, (await workshop.readLink(collectionLink)).items, { log, progress });
   }
 
   /** Turn on suggested mods, with what they need, given by their Workshop numbers. */

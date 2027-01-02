@@ -602,7 +602,7 @@ async function previewCollectionLink(input, button) {
   button.textContent = 'Checking…';
   try {
     const c = await attempt(() => api.previewZomboidCollection(link));
-    return c ? { ...c, source: 'From a link', preview: null } : null;
+    return c ? { ...c, source: 'From a link' } : null;
   } finally {
     button.disabled = false;
     button.textContent = button.dataset.label;
@@ -691,7 +691,7 @@ async function addCollection(c) {
   const s = current();
   if (!s) return;
   if (s.status !== 'stopped') return toast('Stop the server before adding mods', true);
-  const ok = await confirmDialog(`Download and turn on the ${c.items} items in "${c.title}"? Mods already on stay on.`, { title: 'Add collection', confirmText: 'Add mods', danger: false });
+  const ok = await confirmDialog(c.items === 1 ? `Download and turn on "${c.title}"?` : `Download and turn on the ${c.items} items in "${c.title}"? Mods already on stay on.`, { title: c.items === 1 ? 'Add mod' : 'Add collection', confirmText: c.items === 1 ? 'Add mod' : 'Add mods', danger: false });
   if (!ok) return;
   toast(`Adding "${c.title}". Progress shows in the Console tab.`);
   const r = await attempt(() => api.installZomboidCollection(s.id, c.id));

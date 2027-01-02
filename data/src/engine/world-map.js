@@ -11,6 +11,9 @@ const DIMENSIONS = [
   { id: 'minecraft:the_end', label: 'The End', legacy: path.join('DIM1', 'region') },
 ];
 
+// Raise this when the drawing changes, so pieces drawn by an older EZ Host are drawn again.
+const TILE_VERSION = 2;
+
 /** Where a dimension's region files live (newer versions use dimensions/<ns>/<name>/region). */
 function regionDir(world, dimId) {
   const [ns, name] = dimId.split(':');
@@ -101,11 +104,14 @@ class MapRenderer {
     const pngFile = `${base}.png`;
     const metaFile = `${base}.json`;
     const read = () => {
-      const meta = JSON.parse(fs.readFileSync(metaFile, 'utf8'));
-      return { png: `data:image/png;base64,${fs.readFileSync(pngFile).toString('base64')}`, ...meta };
+      const { version, ...meta } = JSON.parse(fs.readFileSync(metaFile, 'utf8'));
+      return version === TILE_VERSION ? { png: `data:image/png;base64,${fs.readFileSync(pngFile).toString('base64')}`, ...meta } : null;
     };
     const regionTime = fs.statSync(regionFile).mtimeMs;
-    if (fs.existsSync(pngFile) && fs.existsSync(metaFile) && fs.statSync(pngFile).mtimeMs >= regionTime) return read();
+    if (fs.existsSync(pngFile) && fs.existsSync(metaFile) && fs.statSync(pngFile).mtimeMs >= regionTime) {
+      const cached = read();
+      if (cached) return cached;
+    }
     if (!this.inflight.has(pngFile)) {
       this.inflight.set(
         pngFile,
@@ -113,7 +119,7 @@ class MapRenderer {
           const { png, chunks, structures } = await this.render(regionFile, mode);
           await fsp.mkdir(cacheDir, { recursive: true });
           await fsp.writeFile(pngFile, Buffer.from(png));
-          await fsp.writeFile(metaFile, JSON.stringify({ chunks: Buffer.from(chunks).toString('base64'), structures }));
+          await fsp.writeFile(metaFile, JSON.stringify({ version: TILE_VERSION, chunks: Buffer.from(chunks).toString('base64'), structures }));
         })().finally(() => this.inflight.delete(pngFile))
       );
     }

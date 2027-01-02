@@ -139,6 +139,7 @@ class ServerManager extends EventEmitter {
     this.schedulerTimer.unref();
     this.shuttingDown = false;
     this.mapRenderer = new worldMap.MapRenderer();
+    this.playerSaves = new Map(); // server id -> when players were last saved for the Players tab
     this.zomboid = new ZomboidGame(this);
     this.rust = new RustGame(this);
     this.playit = new Playit(dataRoot);
@@ -1846,10 +1847,26 @@ class ServerManager extends EventEmitter {
       const out = await this.rcon(id, `data get entity ${player.name}`);
       const start = out.indexOf('{');
       if (start < 0) throw new Error(out || 'Could not read player data');
-      return { ...player, live: true, ...playersLib.playerView(parseSnbt(out.slice(start))) };
+      let data;
+      try {
+        data = parseSnbt(out.slice(start));
+      } catch {
+        // Newer versions cut the answer short ("..."). Have the server save and read its file.
+        data = await this.savedPlayer(id, uuid);
+      }
+      return { ...player, live: true, ...playersLib.playerView(data) };
     }
     const data = plainNbt(playersLib.readDat(this.serverDir(id), this.readProperties(id), uuid));
     return { ...player, live: false, ...playersLib.playerView(data) };
+  }
+
+  /** An online player's save file, at most 15 seconds old. */
+  async savedPlayer(id, uuid) {
+    if (Date.now() - (this.playerSaves.get(id) || 0) > 15000) {
+      this.playerSaves.set(id, Date.now());
+      await this.rcon(id, 'save-all');
+    }
+    return plainNbt(playersLib.readDat(this.serverDir(id), this.readProperties(id), uuid));
   }
 
   /**
@@ -1865,6 +1882,7 @@ class ServerManager extends EventEmitter {
     if (player.online && running) {
       const outputs = [];
       for (const cmd of playersLib.onlineCommands(player.name, action, args)) outputs.push(await this.rcon(id, cmd));
+      this.playerSaves.delete(id); // show the change at the next look
       return outputs.join('\n');
     }
     if (action === 'op' || action === 'deop') {

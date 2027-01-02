@@ -90,6 +90,16 @@ async function collectionItems(collectionId) {
   return items;
 }
 
+/** What a Workshop link stands for: { id, title, items }. A link to a single mod counts as a set of one. */
+async function readLink(text) {
+  const id = parseCollectionLink(text);
+  const about = (await itemDetails([id])).get(id);
+  if (!about) throw new Error('Steam has nothing public under that link');
+  if (about.appId && about.appId !== APP_ID) throw new Error(`"${about.title}" is not for Project Zomboid`);
+  const children = await collectionChildren([id]);
+  return { id, title: about.title, preview: about.preview, items: children.has(id) ? await collectionItems(id) : [id] };
+}
+
 /** Workshop IDs linked from a profile's Workshop pages ("collections" or "favorites"). */
 async function profileWorkshopIds(steamId, which) {
   const ids = [];
@@ -196,6 +206,7 @@ module.exports = {
   steamAccounts,
   listCollections,
   collectionItems,
+  readLink,
   collectionChildren,
   itemDetails,
   parseCollectionLink,

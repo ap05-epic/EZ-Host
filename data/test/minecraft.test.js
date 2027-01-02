@@ -115,3 +115,24 @@ test('a new mod loader brings what it needs and leaves the server\'s settings al
   assert.equal(fs.readFileSync(path.join(dir, 'server.properties'), 'utf8'), 'mine');
   assert.ok(fs.existsSync(path.join(dir, 'libraries/a/b.jar')));
 });
+
+test('a player is read from the save file when the server cuts its answer short', async () => {
+  const manager = new ServerManager(tmp());
+  const asked = [];
+  Object.assign(manager, {
+    isZomboid: () => false, isRust: () => false, isRunning: () => true, syncOnlinePlayers: async () => {},
+    findPlayer: () => ({ name: 'Friend', online: true }), serverDir: () => '/none', readProperties: () => ({}),
+    rcon: async (id, command) => { asked.push(command); return 'Friend has the following entity data: {recipeBook: {recipes: ["minecraft:stick", "minecraft:sta...'; },
+  });
+  await assert.rejects(manager.playerDetails('s', '00000000-0000-0000-0000-000000000000'), /No saved data/);
+  await assert.rejects(manager.playerDetails('s', '00000000-0000-0000-0000-000000000000'), /No saved data/);
+  assert.deepEqual(asked, ['data get entity Friend', 'save-all', 'data get entity Friend']); // one save for both looks
+});
+
+test('the map reads block names the way 26.3 writes them, and the older way', () => {
+  const { blockName } = require('../src/engine/map-render');
+  assert.equal(blockName('minecraft:stone'), 'minecraft:stone');
+  assert.equal(blockName({ '': { type: 8, value: 'minecraft:dirt' } }), 'minecraft:dirt');
+  assert.equal(blockName({ id: { type: 8, value: 'minecraft:oak_log' }, properties: { type: 10, value: {} } }), 'minecraft:oak_log');
+  assert.equal(blockName({ Name: { type: 8, value: 'minecraft:sand' } }), 'minecraft:sand');
+});

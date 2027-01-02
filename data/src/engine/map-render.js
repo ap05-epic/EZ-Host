@@ -227,6 +227,9 @@ function chunkBiomes(root, ys) {
   return out;
 }
 
+/** A block's name in a chunk: since 26.3 a plain name, or under "" or "id"; before that under "Name". */
+const blockName = (p) => (typeof p === 'string' ? p : child(p, '') || child(p, 'id') || child(p, 'Name'));
+
 /** 16x16 top block names and heights for one chunk, or null if it is not ready. */
 function chunkTop(root) {
   const c = root.value;
@@ -246,7 +249,7 @@ function chunkTop(root) {
     if (y === undefined || !states) continue;
     const palette = child(states, 'palette');
     if (!palette) continue;
-    sections.set(y, { palette: palette.items.map((p) => child(p, 'Name')), data: child(states, 'data') || null, decoded: null });
+    sections.set(y, { palette: palette.items.map(blockName), data: child(states, 'data') || null, decoded: null });
   }
 
   const names = new Array(256);
@@ -404,4 +407,4 @@ function encodePng(rgba, width, height) {
   ]);
 }
 
-module.exports = { renderRegion, encodePng, blockColor, biomeColor, T };
+module.exports = { renderRegion, encodePng, blockColor, biomeColor, blockName, T };
