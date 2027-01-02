@@ -16,6 +16,13 @@ async function stableBuild(minecraft) {
   return build;
 }
 
+/** Minecraft releases Paper has a finished build for, newest first. The newest ones often only have test builds. */
+async function releases(limit = 20) {
+  const all = (await versions()).filter((v) => /^\d+(\.\d+)+$/.test(v)).slice(0, limit);
+  const fresh = await Promise.all(all.slice(0, 6).map((v) => stableBuild(v).then(() => true, () => false)));
+  return all.filter((v, i) => i >= fresh.length || fresh[i]);
+}
+
 async function install(serverDir, minecraft) {
   const build = await stableBuild(minecraft);
   const file = build.downloads['server:default'];
@@ -24,4 +31,4 @@ async function install(serverDir, minecraft) {
   return { type: 'jar', jar: path.basename(jar), build: build.id };
 }
 
-module.exports = { versions, stableBuild, install };
+module.exports = { versions, releases, stableBuild, install };

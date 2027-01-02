@@ -10,15 +10,16 @@ const cfg = require('../src/games/rust/config');
 const router = require('../src/games/rust/router');
 const steam = require('../src/games/rust/steam');
 const { RustConnection, blockedBy } = require('../src/games/rust/connection');
-const { RustProcess, busyPort, JOINED, LEFT, REJECTED } = require('../src/games/rust/process');
-const { memoryForMap, explainRejection } = require('../src/games/rust');
+const { RustProcess, busyPort, JOINED, LEFT, REJECTED, PHONE_PROBLEM } = require('../src/games/rust/process');
+const { RustGame, pathsBuilt, memoryForMap, explainRejection } = require('../src/games/rust');
 const options = require('../src/games/rust/options');
 const map = require('../src/games/rust/map');
 const { PICKS, readHeader, isPlugin } = require('../src/games/rust/plugins');
+const { addStarter, STARTERS, QUESTS } = require('../src/games/rust/starter');
+const { BASES, layOut, toCopyPaste } = require('../src/games/rust/raid-bases');
 const { InviteServer, joinLink, plainIp } = require('../src/games/rust/invite');
 const { VEHICLES, CREATURES, vehicleName } = require('../src/games/rust/vehicles');
 const { rustAdvice } = require('../src/games/rust/advice');
-const { ensureSteamCmd } = require('../src/games/zomboid/steamcmd');
 
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'ezhost-rust-'));
 const A = '76561198000000001';
@@ -160,11 +161,99 @@ test('the port opens while the server runs and closes afterwards', async () => {
   }
 });
 
+test('the phone app gets its own TCP port, and a router that says no does not stop the game', async () => {
+  const home = await fakeRouter();
+  try {
+    const c = connection(home, { phonePort: 28082 });
+    assert.strictEqual((await c.start()).state, 'open');
+    assert.deepStrictEqual(c.opened, [{ port: 28015, protocol: 'UDP' }, { port: 28082, protocol: 'TCP' }]);
+    await c.stop();
+    assert.strictEqual(home.mappings.size, 0);
+  } finally {
+    home.close();
+  }
+  const strict = await fakeRouter({ refuse: (action, field) => (action === 'AddPortMapping' && field('NewProtocol') === 'TCP' ? 501 : null) });
+  try {
+    const c = connection(strict, { phonePort: 28082 });
+    assert.strictEqual((await c.start()).state, 'open');
+    assert.deepStrictEqual(c.opened, [{ port: 28015, protocol: 'UDP' }]);
+    await c.stop();
+  } finally {
+    strict.close();
+  }
+});
+
+test('a new island finishes its paths at full speed, then the empty server goes quiet', async () => {
+  const report = (done) => `=== RustNav navmeshes (49) ===\ndefault                                  worker        0.0ms  tiles ${done}/178084 first full build building\noilrig_2.prefab worker 0.0ms  tiles    196/196    first full build 46.5s`;
+  assert.strictEqual(pathsBuilt(report(89042)), 0.5);
+  assert.strictEqual(pathsBuilt('Command not found'), null);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ezhost-paths-'));
+  const sent = [];
+  const lines = [];
+  const proc = {};
+  const parts = [20000, 60000, 100000, 178084];
+  let players = [];
+  const rcon = async (_id, line) => {
+    if (line !== 'rustnav.navmeshstats') { sent.push(line); return ''; }
+    return report(parts.length > 1 ? parts.shift() : parts[0]);
+  };
+  const game = Object.assign(Object.create(RustGame.prototype), {
+    building: new Set(), hurried: new Set(), serverCfg: () => path.join(dir, 'server.cfg'),
+    m: { remote: true, processes: new Map([['a', proc]]), isRunning: () => true, players: () => players, rcon },
+  });
+  fs.writeFileSync(path.join(dir, 'server.cfg'), 'fps.limit "60"\n');
+  await game.buildPaths('a', proc, (line) => lines.push(line), { every: 1 });
+  assert.deepStrictEqual(sent, ['rustnav.collectbudgetms 10', 'fps.limit 240', 'rustnav.collectbudgetms 1', 'fps.limit 15']);
+  assert.strictEqual(lines.length, 4);
+  // An island that was finished before is left alone.
+  sent.length = 0;
+  await game.buildPaths('a', proc, () => assert.fail('nothing to report'), { every: 1 });
+  assert.deepStrictEqual(sent, []);
+  // Somebody is on already: their game goes first.
+  players = [{}];
+  parts.splice(0, parts.length, 20000, 178084);
+  await game.buildPaths('a', proc, () => {}, { every: 1 });
+  assert.deepStrictEqual(sent, ['rustnav.collectbudgetms 3', 'fps.limit 60', 'rustnav.collectbudgetms 1', 'fps.limit 60']);
+});
+
+test('the phone app is only called ready once the game says so', async () => {
+  const look = async ({ phone = true, phoneProblem = false, answer = 'Server ID: 1' }) => {
+    const game = Object.assign(Object.create(RustGame.prototype), { m: { readConfig: () => ({ port: 28015, rust: { phone } }), processes: new Map([['a', { child: {}, phoneProblem }]]), isRunning: () => true, rcon: async () => answer } });
+    const { on, problem, ready, port } = await game.phoneInfo('a');
+    assert.strictEqual(port, 28082);
+    return [on, problem, ready];
+  };
+  assert.deepStrictEqual(await look({}), [true, false, true]);
+  assert.deepStrictEqual(await look({ answer: 'Companion server is not enabled' }), [true, false, false]);
+  assert.deepStrictEqual(await look({ phoneProblem: true }), [true, true, false]);
+  assert.deepStrictEqual(await look({ phone: false }), [false, false, false]);
+});
+
+test('the app notices when the phone app cannot reach the server', () => {
+  for (const line of ['Rust+ companion server connectivity test failed! Disabling Rust+ features.', 'Failed to setup companion server registration: x']) assert.match(line, PHONE_PROBLEM);
+  assert.doesNotMatch('Rust+ companion server connectivity test has warnings:', PHONE_PROBLEM);
+});
+
 test('routers that only keep permanent entries still work', async () => {
   const home = await fakeRouter({ refuse: (action, field) => (action === 'AddPortMapping' && field('NewLeaseDuration') !== '0' ? 725 : null) });
   try {
     const c = connection(home);
     assert.strictEqual((await c.start()).state, 'open');
+    await c.stop();
+  } finally {
+    home.close();
+  }
+});
+
+test('a router is left alone when its owner did not ask for the port', async () => {
+  const home = await fakeRouter({});
+  try {
+    const c = connection(home);
+    c.auto = false;
+    const state = await c.start();
+    assert.strictEqual(state.state, 'manual');
+    assert.match(state.message, /leaves your router alone/);
+    assert.strictEqual(home.mappings.size, 0);
     await c.stop();
   } finally {
     home.close();
@@ -222,10 +311,6 @@ test('stopping during the check does not leave the port open', async () => {
   } finally {
     home.close();
   }
-});
-
-test('Zomboid hosting still says it needs Windows', { skip: process.platform === 'win32' }, async () => {
-  await assert.rejects(ensureSteamCmd(tmp()), /Hosting Project Zomboid is only supported on Windows/);
 });
 
 test('a port that another program holds is noticed before and during startup', async () => {
@@ -331,6 +416,14 @@ test('every preset only uses settings the app knows', () => {
   assert.strictEqual(known.size, options.GROUPS.flatMap((g) => g.options).length, 'a setting is listed twice');
 });
 
+test('the preset for two fills the island and doubles the scientists', () => {
+  const duo = options.PRESETS.find((p) => p.id === 'duo');
+  assert.strictEqual(options.companionSettings({ rates: duo.rates }).Scientists, 2);
+  assert.strictEqual(options.companionSettings({}).Scientists, 1);
+  assert.strictEqual(options.cleanRates({ scientists: 50 }).scientists, 5);
+  assert.strictEqual(duo.cfg['spawn.max_density'], 1.5);
+});
+
 test('how often events happen becomes console commands', () => {
   assert.deepStrictEqual(options.eventCommands({ cargo: 'never' }), ['events.set_event_enabled cargo false']);
   assert.deepStrictEqual(options.eventCommands({ airdrop: 'often' }), ['events.set_event_enabled airdrop true', 'events.set_event_min_delay airdrop 4.5', 'events.set_event_max_delay airdrop 9']);
@@ -353,6 +446,87 @@ test('plugin files are recognised', () => {
   assert.strictEqual(new Set(PICKS.map((p) => p.name)).size, PICKS.length);
   for (const v of [...VEHICLES, ...CREATURES]) assert.match(v.prefab, /^assets\/[a-z0-9_./ -]+\.prefab$/, v.name);
   assert.deepStrictEqual(['4module_car_spawned.entity', 'rhib.deepsea', 'workcart.entity', 'magnetcrane.entity', 'space_ship.entity'].map(vehicleName), ['Large car', 'RHIB', 'Work cart', 'Magnet crane', 'Space ship']);
+});
+
+test('every base to raid can be walked through, and nothing stands in the way', () => {
+  const SIZE = { cupboard: [1.14, 0.89], box: [1.78, 1.05], furnace: [0.98, 1.04], bag: [1.04, 1.86], workbench: [1.9, 1], guntrap: [0.53, 1.05], turret: [1.02, 1.27] };
+  assert.deepStrictEqual(['small', 'medium', 'large'].map((size) => BASES.filter((b) => b.size === size).length), [2, 2, 2]);
+  for (const plan of BASES) {
+    const parts = layOut(plan);
+    const width = plan.floors[0].rooms[0].length;
+    const depth = plan.floors[0].rooms.length;
+    const spot = (x, y, z) => `${x * 3 - (width - 1) * 1.5},${y * 3},${z * 3 - (depth - 1) * 1.5}`;
+    const at = (p) => `${p.x},${p.y},${p.z}`;
+    const walls = parts.filter((p) => ['wall', 'window', 'doorway'].includes(p.part));
+    assert.strictEqual(new Set(walls.map(at)).size, walls.length, `${plan.file}: a wall stands twice`);
+    const open = new Map(walls.map((p) => [at(p), p.part === 'doorway']));
+    const hatches = new Set(parts.filter((p) => p.part === 'hatch').map(at));
+    const seen = new Set();
+    const go = (x, y, z) => {
+      if (x < 0 || z < 0 || x >= width || z >= depth || seen.has(spot(x, y, z))) return;
+      seen.add(spot(x, y, z));
+      for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) if (open.get(spot(x + dx / 2, y, z + dz / 2)) !== false) go(x + dx, y, z + dz);
+      if (hatches.has(spot(x, y + 1, z))) go(x, y + 1, z);
+      if (hatches.has(spot(x, y, z))) go(x, y - 1, z);
+    };
+    go(plan.floors[0].doors[0][0], 0, plan.floors[0].doors[0][1]);
+    assert.strictEqual(seen.size, width * depth * plan.floors.length, `${plan.file}: a room has no way in`);
+    const things = parts.filter((p) => SIZE[p.part]).map((p) => {
+      const [w, d] = p.turn % 180 ? [...SIZE[p.part]].reverse() : SIZE[p.part];
+      return { ...p, box: [p.x - w / 2, p.x + w / 2, p.z - d / 2, p.z + d / 2] };
+    });
+    for (const a of things) {
+      for (const b of things) if (a !== b && a.y === b.y) assert.ok(a.box[0] > b.box[1] - 0.02 || b.box[0] > a.box[1] - 0.02 || a.box[2] > b.box[3] - 0.02 || b.box[2] > a.box[3] - 0.02, `${plan.file}: ${a.part} stands in ${b.part}`);
+      for (const h of parts.filter((p) => p.part === 'hatch')) assert.ok(Math.abs(a.x - h.x) > 1.5 || Math.abs(a.z - h.z) > 1.5 || a.y > h.y + 1 || a.y < h.y - 3, `${plan.file}: ${a.part} blocks a hatch`);
+    }
+    assert.ok(things.some((p) => p.part === 'cupboard') && things.filter((p) => p.part === 'box').length >= 2, plan.file);
+    const file = toCopyPaste(plan);
+    assert.strictEqual(file.entities.length, parts.length);
+    assert.ok(file.entities.every((e) => /^assets\/prefabs\/[a-z0-9_./ -]+\.prefab$/.test(e.prefabname) && !Object.values(e.pos).includes('NaN')));
+  }
+});
+
+test('plugins that come empty get a first set, and the host\'s own things stay', async () => {
+  const dir = tmp();
+  const where = { data: path.join(dir, 'data'), configs: path.join(dir, 'configs'), worldSize: 4500 };
+  const put = (file, value) => { fs.mkdirSync(path.dirname(path.join(dir, file)), { recursive: true }); fs.writeFileSync(path.join(dir, file), JSON.stringify(value)); };
+  const read = (file) => JSON.parse(fs.readFileSync(path.join(dir, file), 'utf8'));
+  // Before a plugin has run there is nothing to go by.
+  for (const name of Object.keys(STARTERS)) assert.strictEqual(await addStarter(name, where), null, name);
+  assert.strictEqual(await addStarter('Backpacks', where), false);
+
+  put('data/Quests/quests_data.json', { Quest: { Craft: {}, Delivery: {}, Gather: {}, Kill: {}, Loot: {} } });
+  assert.strictEqual(await addStarter('Quests', where), true);
+  const quests = Object.values(read('data/Quests/quests_data.json').Quest).flatMap((list) => Object.values(list));
+  assert.strictEqual(quests.length, QUESTS.length);
+  assert.ok(quests.every((q) => q.AmountRequired > 0 && q.Cooldown > 0 && q.Rewards.length && q.Rewards.every((r) => r.ShortName && r.Amount > 0)));
+  put('data/Quests/quests_data.json', { Quest: { Gather: { Mine: {} } } });
+  assert.strictEqual(await addStarter('Quests', where), false);
+  assert.deepStrictEqual(read('data/Quests/quests_data.json'), { Quest: { Gather: { Mine: {} } } });
+
+  put('configs/Kits.json', {});
+  assert.strictEqual(await addStarter('Kits', where), true);
+  assert.deepStrictEqual(Object.keys(read('data/Kits/kits_data.json')._kits), ['starter', 'builder']);
+  assert.strictEqual(await addStarter('Kits', where), false);
+
+  const standard = { 'Profile Enabled': true, 'Additional Bases': { RaidBase1: { 'CopyPaste Options': [{ Option: 'height', Value: '1.0' }] } }, 'Amount Of Items To Spawn': 30, NPCs: { 'Scientist (Items)': { Weapon: ['rifle.ak'] } }, 'Arena Walls': { Enabled: true }, 'Keep This': 7 };
+  const config = { Settings: { 'Maintained Events': { 'Always Maintain Max Events': false, 'Max Maintained Events': 3 }, 'Scheduled Events': { Enabled: false } } };
+  put('data/RaidableBases/Profiles/RaidBases.json', standard);
+  put('configs/RaidableBases.json', config);
+  put('data/RaidableBases/Default_Loot.json', [{ shortname: 'my.loot', amount: 1 }]);
+  // The host has a base of their own: hands off.
+  put('data/copypaste/RaidBase1.json', { mine: true });
+  assert.strictEqual(await addStarter('RaidableBases', where), false);
+  assert.deepStrictEqual(read('configs/RaidableBases.json'), config);
+  fs.rmSync(path.join(dir, 'data/copypaste/RaidBase1.json'));
+  assert.strictEqual(await addStarter('RaidableBases', where), true);
+  const fort = read('data/RaidableBases/Profiles/ezhost-tower.json');
+  assert.deepStrictEqual([Object.keys(fort['Additional Bases']), fort['Keep This'], fort['Arena Walls'].Enabled], [['ezhost-fort'], 7, false]);
+  assert.strictEqual(read('data/RaidableBases/Profiles/RaidBases.json')['Profile Enabled'], false);
+  const always = read('configs/RaidableBases.json').Settings['Maintained Events'];
+  assert.deepStrictEqual([always['Always Maintain Max Events'], always['Max Maintained Events']], [true, 2]);
+  assert.strictEqual(read('data/RaidableBases/Default_Loot.json')[0].shortname, 'my.loot');
+  for (const plan of BASES) assert.ok(read(`data/copypaste/${plan.file}.json`).entities.length > 20);
 });
 
 test('a made map is never so small that it is all sea, and a shared map keeps its size', async () => {

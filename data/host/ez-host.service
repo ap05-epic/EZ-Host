@@ -1,0 +1,58 @@
+[Unit]
+Description=EZ Host (game servers)
+Documentation=https://github.com/Ish-2601/EZ-Host
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+User=ezhost
+Group=ezhost
+Environment=HOME=/var/lib/ez-host EZHOST_DATA=/var/lib/ez-host
+EnvironmentFile=-/etc/ez-host.conf
+ExecStart=/opt/ez-host/node /opt/ez-host/app/src/host/index.js run
+Restart=on-failure
+RestartSec=5
+# Stopping saves every world first, which can take a while.
+KillMode=mixed
+TimeoutStopSec=180
+StateDirectory=ez-host
+StateDirectoryMode=0750
+RuntimeDirectory=ez-host
+RuntimeDirectoryMode=0750
+UMask=0027
+
+# --- What it can see: its own folder, and nothing of yours.
+# Everything else is read-only, home folders and other drives are not there at all.
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectProc=invisible
+InaccessiblePaths=-/mnt -/media -/srv -/run/media -/var/lib/docker -/run/docker.sock -/var/lib/postgresql -/var/backups -/var/log
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+RemoveIPC=yes
+
+# --- How much it may take. A game needs one or two cores, but it needs them on time, so it goes
+# first when everything is busy at once. For the disk and for memory it comes after the rest.
+CPUWeight=200
+IOWeight=50
+MemoryHigh=70%
+MemoryMax=75%
+MemorySwapMax=1G
+# If memory runs out after all, the game goes first, and EZ Host itself stays to say so.
+OOMScoreAdjust=500
+OOMPolicy=continue
+
+[Install]
+WantedBy=multi-user.target

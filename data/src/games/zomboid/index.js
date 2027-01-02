@@ -16,6 +16,7 @@ const zcfg = require('./config');
 const zmods = require('./mods');
 const sandbox = require('./sandbox');
 const workshop = require('./workshop');
+const picks = require('./picks');
 const { listItems, listVehicles } = require('./items');
 const { ZomboidMap, playerPositions } = require('./map');
 const { modSandboxFields } = require('./mod-sandbox');
@@ -40,7 +41,7 @@ class ZomboidGame {
 
   /** Workshop mods on this PC: the host's Steam downloads plus ones the app fetched. */
   workshop() {
-    return zcfg.scanWorkshop([workshop.steamcmdWorkshopRoot(path.join(this.steamcmdDir, 'steamcmd.exe'))]);
+    return zcfg.scanWorkshop([workshop.steamcmdWorkshopRoot(this.steamcmdDir)]);
   }
 
   /** Vehicles that can be spawned next to a player (game plus turned-on mods). */
@@ -156,7 +157,7 @@ class ZomboidGame {
       const run = () => appUpdate(steamcmd, this.installDir, APP_ID, {
         log,
         validate: first,
-        onProgress: (percent, label) => progress(`Zomboid server: ${label}`, Math.round(percent), 100),
+        onProgress: ({ label, done, total }) => progress(`Zomboid server: ${label}`, done, total),
       });
       try {
         await run();
@@ -172,7 +173,7 @@ class ZomboidGame {
   }
 
   /** Create a Zomboid server, optionally copying one of the host's own server configs. */
-  async create({ name, memoryMb = 6144, copyFrom = null, collectionId = null, settings = null, preset = null, options = null }) {
+  async create({ name, memoryMb = 6144, copyFrom = null, collectionId = null, mods = null, settings = null, preset = null, options = null }) {
     if (copyFrom && !this.localConfigs().some((c) => c.name === copyFrom)) throw new Error('That Zomboid server config was not found');
     // What Zomboid needs to start: a name, a player limit and (for a new world) a map.
     if (!String(name || '').trim()) throw new Error('Give the server a name');
@@ -191,10 +192,10 @@ class ZomboidGame {
       rconPassword: crypto.randomBytes(12).toString('hex'),
       adminPassword: crypto.randomBytes(12).toString('hex'),
       eulaAccepted: true, // Zomboid has no separate server licence prompt
-      setupOptions: { copyFrom, collectionId, settings, preset, options },
+      setupOptions: { copyFrom, collectionId, mods, settings, preset, options },
     });
 
-    return this.beginSetup(id, { copyFrom, collectionId, settings, preset, options });
+    return this.beginSetup(id, { copyFrom, collectionId, mods, settings, preset, options });
   }
 
   /** Continue an interrupted first-time setup without creating another server. */
@@ -207,13 +208,14 @@ class ZomboidGame {
     return this.beginSetup(id, {
       copyFrom: options.copyFrom ?? (config.source && config.source.copyFrom) ?? null,
       collectionId: options.collectionId || null,
+      mods: options.mods || null,
       settings: options.settings || null,
       preset: options.preset || null,
       options: options.options || null,
     });
   }
 
-  beginSetup(id, { copyFrom = null, collectionId = null, settings = null, preset = null, options = null } = {}) {
+  beginSetup(id, { copyFrom = null, collectionId = null, mods = null, settings = null, preset = null, options = null } = {}) {
     this.m.installing.add(id);
     this.m.emit('status', id, 'installing');
     const lines = this.m.installLogs.get(id) || [];
@@ -261,10 +263,11 @@ class ZomboidGame {
         if (Object.keys(rules).length && fs.existsSync(this.sandboxFile(id))) sandbox.writeSandbox(this.sandboxFile(id), rules);
       }
       if (collectionId) await this.applyCollection(id, collectionId, { log, progress });
+      if (Array.isArray(mods) && mods.length) await this.applyPicks(id, mods, { log, progress });
       await this.m.updateConfig(id, {
         installed: true,
         installError: null,
-        packName: copyFrom ? `Copy of ${copyFrom}` : collectionId ? 'Workshop collection' : 'Project Zomboid',
+        packName: copyFrom ? `Copy of ${copyFrom}` : collectionId ? 'Workshop collection' : mods && mods.length ? 'Workshop mods' : 'Project Zomboid',
         worldSetupPending: !copyFrom,
         setupOptions: null,
       });
@@ -397,10 +400,8 @@ class ZomboidGame {
   }
 
   async previewCollection(link) {
-    const id = workshop.parseCollectionLink(link);
-    const items = await workshop.collectionItems(id);
-    const details = await workshop.itemDetails([id]);
-    return { id, title: (details.get(id) || {}).title || `Collection ${id}`, items: items.length };
+    const found = await workshop.readLink(link);
+    return { ...found, items: found.items.length };
   }
 
   /**
@@ -408,9 +409,23 @@ class ZomboidGame {
    * (anonymously), read their mod IDs, and add them to Mods= and WorkshopItems=.
    */
   async applyCollection(id, collectionLink, { log = () => {}, progress = () => {} } = {}) {
-    const collectionId = workshop.parseCollectionLink(collectionLink);
-    log('Reading the Workshop collection...');
-    const items = await workshop.collectionItems(collectionId);
+    log('Reading the Workshop page...');
+    return this.applyItems(id, (await workshop.readLink(collectionLink)).items, { log, progress });
+  }
+
+  /** Turn on suggested mods, with what they need, given by their Workshop numbers. */
+  async applyPicks(id, workshopIds, opts) {
+    const chosen = workshopIds.map((w) => {
+      const pick = picks.MODS.find((p) => p.workshopId === String(w));
+      if (!pick) throw new Error(`${w} is not one of the suggested mods`);
+      return pick;
+    });
+    const main = new Map(chosen.flatMap((p) => [...(p.needs || []).map((n) => n.split('/')), [p.workshopId, p.modId]]));
+    return this.applyItems(id, [...main.keys()], { ...opts, main });
+  }
+
+  /** Download Workshop items and turn on the main mod of each. `main` names it for items that hold several. */
+  async applyItems(id, items, { log = () => {}, progress = () => {}, main: named = new Map() } = {}) {
     const have = new Set(this.workshop().map((w) => w.workshopId));
     const missing = items.filter((w) => !have.has(w));
     if (missing.length) {
@@ -425,6 +440,9 @@ class ZomboidGame {
     const ids = zcfg.splitList(ini.WorkshopItems);
     let added = 0;
     const unreadable = [];
+    const known = new Map(picks.MODS.map((p) => [p.workshopId, p.modId]));
+    const several = items.filter((w) => byItem.has(w) && byItem.get(w).mods.length > 1);
+    const titles = await workshop.itemDetails(several).catch(() => new Map());
     for (const itemId of items) {
       const item = byItem.get(itemId);
       if (!ids.includes(itemId)) ids.push(itemId);
@@ -432,8 +450,7 @@ class ZomboidGame {
         unreadable.push(itemId);
         continue;
       }
-      // Items with several mods inside often hold optional variants; turn on the first (main) one.
-      const main = item.mods[0];
+      const main = zmods.mainMod(item, named.get(itemId) || known.get(itemId), (titles.get(itemId) || {}).title);
       if (main && !mods.includes(main.id)) {
         mods.push(main.id);
         added++;
@@ -442,17 +459,33 @@ class ZomboidGame {
     zcfg.writeIni(iniFile, { Mods: zcfg.joinList(mods), WorkshopItems: zcfg.joinList(ids) });
     // Put requirements in front of the mods that need them.
     for (const m of [...mods]) zmods.setModEnabled(iniFile, m, true, this.workshop());
-    log(`Turned on ${added} mod(s) from the collection.${unreadable.length ? ` ${unreadable.length} item(s) could not be read; they are still downloaded by the server.` : ''}`);
-    return { items: items.length, added, unreadable: unreadable.length };
+    log(`Turned on ${added} mod(s).${unreadable.length ? ` ${unreadable.length} item(s) could not be read; they are still downloaded by the server.` : ''}`);
+    const maps = items.flatMap((w) => (byItem.has(w) ? byItem.get(w).mods : [])).filter((m) => mods.includes(m.id)).flatMap((m) => m.maps || []);
+    return { items: items.length, added, unreadable: unreadable.length, maps: new Set(maps).size };
   }
 
-  async installCollection(id, collectionLink) {
+  installCollection(id, collectionLink) {
+    return this.addMods(id, (opts) => this.applyCollection(id, collectionLink, opts));
+  }
+
+  installPicks(id, workshopIds) {
+    return this.addMods(id, (opts) => this.applyPicks(id, workshopIds, opts));
+  }
+
+  async addMods(id, apply) {
     const running = Boolean(this.m.processes.get(id) && this.m.processes.get(id).child);
     if (running) throw new Error('Stop the server before adding mods');
     const log = (text) => this.m.emit('console', id, { text, stream: 'system' });
-    const result = await this.applyCollection(id, collectionLink, { log, progress: (label, done, total) => this.m.emit('install', id, { progress: { label, done, total } }) });
+    const result = await apply({ log, progress: (label, done, total) => this.m.emit('install', id, { progress: { label, done, total } }) });
     this.m.emit('mods', id);
     return result;
+  }
+
+  /** Suggested mods and collections, with whether a server already has each mod. */
+  async suggestions(id = null) {
+    const on = new Set(id ? zcfg.splitList(zcfg.readIni(this.iniFile(id)).WorkshopItems) : []);
+    const { mods, collections } = await picks.withDetails();
+    return { mods: mods.map((m) => ({ ...m, installed: on.has(m.workshopId) })), collections };
   }
 
   /** Ports, RCON and the server's admin login, written before every start. */
@@ -481,11 +514,14 @@ class ZomboidGame {
     const drop = new Set(itemIds.map(String));
     if (!drop.size) return [];
     const ini = zcfg.readIni(this.iniFile(id));
-    const modsOf = new Set(this.workshop().filter((w) => drop.has(w.workshopId)).flatMap((w) => w.mods.map((m) => m.id)));
+    const dropped = this.workshop().filter((w) => drop.has(w.workshopId)).flatMap((w) => w.mods);
+    const modsOf = new Set(dropped.map((m) => m.id));
+    const maps = dropped.flatMap((m) => m.maps || []);
     const mods = zcfg.splitList(ini.Mods);
     zcfg.writeIni(this.iniFile(id), {
       WorkshopItems: zcfg.joinList(zcfg.splitList(ini.WorkshopItems).filter((w) => !drop.has(w))),
       Mods: zcfg.joinList(mods.filter((m) => !modsOf.has(m))),
+      ...(maps.length ? { Map: zmods.changeMaps(ini.Map, [], maps) } : {}),
     });
     this.itemCache = null;
     return mods.filter((m) => modsOf.has(m));

@@ -112,10 +112,18 @@ function parseModInfo(file) {
   };
 }
 
+/** Maps that a mod adds to the world: the folders in media/maps with a map.info. */
+function mapsIn(dir) {
+  const root = path.join(dir, 'media', 'maps');
+  if (!fs.existsSync(root)) return [];
+  return fs.readdirSync(root).filter((name) => fs.existsSync(path.join(root, name, 'map.info')));
+}
+
 /**
  * Every Workshop item the host is subscribed to for Project Zomboid, with the
  * mods inside it: [{ workshopId, title, mods: [{ id, name, require, incompatible }] }].
- * Build 42 mods keep their files in a "42" (or "42.x") subfolder; the newest one wins.
+ * Build 42 mods keep their files in a "42" (or "42.x") subfolder, the newest one
+ * wins, and what all versions share in "common".
  */
 function scanWorkshop(extraRoots = []) {
   const items = [];
@@ -134,12 +142,15 @@ function scanWorkshop(extraRoots = []) {
         const versioned = fs.existsSync(base) && fs.statSync(base).isDirectory()
           ? fs.readdirSync(base).filter((d) => /^\d+(\.\d+)*$/.test(d)).sort((a, b) => a.localeCompare(b, undefined, { numeric: true }))
           : [];
-        const candidates = [...versioned.reverse().map((v) => path.join(base, v, 'mod.info')), path.join(base, 'mod.info')];
+        versioned.reverse(); // newest first
+        const candidates = [...versioned.map((v) => path.join(base, v, 'mod.info')), path.join(base, 'common', 'mod.info'), path.join(base, 'mod.info')];
         const infoFile = candidates.find((f) => fs.existsSync(f));
         if (!infoFile) continue;
         try {
           const info = parseModInfo(infoFile);
-          if (info.id) mods.push({ ...info, dir: path.dirname(infoFile) });
+          // The version's own folder; readers of `dir` look in "common" beside it too.
+          const dir = versioned.length && infoFile === path.join(base, 'common', 'mod.info') ? path.join(base, versioned[0]) : path.dirname(infoFile);
+          if (info.id) mods.push({ ...info, dir, maps: [...new Set([dir, path.join(base, 'common')].flatMap(mapsIn))] });
         } catch {
           // unreadable mod.info
         }

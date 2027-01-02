@@ -7,6 +7,7 @@ const path = require('path');
 const crypto = require('crypto');
 const { getJson, request } = require('../../engine/http');
 const carbon = require('./carbon');
+const { addStarter, STARTERS } = require('./starter');
 
 const CATALOG = 'https://umod.org/plugins';
 const NAME = /^[A-Za-z_][A-Za-z0-9_]{1,80}$/;
@@ -18,23 +19,23 @@ const LOAD_WAIT_MS = 45000;
  * check that it loads. `everyone`: rights players need before it does anything.
  */
 const PICKS = [
-  { name: 'Backpacks', title: 'Backpacks', why: 'An extra bag for everyone, so you walk home less often.', use: '/backpack', everyone: ['backpacks.use', 'backpacks.gui', 'backpacks.size.24', 'backpacks.fetch'], group: 'Comfort' },
-  { name: 'NTeleportation', title: 'Homes and teleporting', why: 'Save your base as a home and jump back to it, or teleport to a friend.', use: '/home add base, /home base, /tpr name', everyone: ['nteleportation.home', 'nteleportation.deletehome', 'nteleportation.homehomes', 'nteleportation.tpr', 'nteleportation.tpt'], group: 'Comfort' },
-  { name: 'Kits', title: 'Kits', why: 'Ready-made sets of items, such as a starter kit after dying.', use: '/kit', everyone: [], group: 'Comfort' },
-  { name: 'QuickSort', title: 'Quick sort', why: 'Buttons next to a box that sort your loot into it.', use: 'Open any box', everyone: ['quicksort.use', 'quicksort.lootall'], group: 'Comfort' },
-  { name: 'AutoDoors', title: 'Doors that close themselves', why: 'No more open doors when you run out of the base.', use: '/ad', everyone: ['autodoors.use'], group: 'Building' },
-  { name: 'AutoCode', title: 'Automatic code locks', why: 'Sets your code on every new lock, so you type it once.', use: '/code 1234', everyone: ['autocode.use', 'autocode.try'], group: 'Building' },
-  { name: 'RemoverTool', title: 'Remover tool', why: 'Take back a wall or box you placed in the wrong spot.', use: '/remove', everyone: ['removertool.normal'], group: 'Building' },
+  { name: 'Backpacks', first: true, title: 'Backpacks', why: 'An extra bag for everyone, so you walk home less often.', use: '/backpack', everyone: ['backpacks.use', 'backpacks.gui', 'backpacks.size.24', 'backpacks.fetch'], group: 'Comfort' },
+  { name: 'NTeleportation', first: true, title: 'Homes and teleporting', why: 'Save your base as a home and jump back to it, or teleport to a friend.', use: '/home add base, /home base, /tpr name', everyone: ['nteleportation.home', 'nteleportation.deletehome', 'nteleportation.homehomes', 'nteleportation.tpr', 'nteleportation.tpt'], group: 'Comfort' },
+  { name: 'Kits', title: 'Kits', why: 'Ready-made sets of items. EZ Host adds one to start again after dying and one to build with.', use: '/kit', everyone: [], group: 'Comfort' },
+  { name: 'QuickSort', first: true, title: 'Quick sort', why: 'Buttons next to a box that sort your loot into it.', use: 'Open any box', everyone: ['quicksort.use', 'quicksort.lootall'], group: 'Comfort' },
+  { name: 'AutoDoors', first: true, title: 'Doors that close themselves', why: 'No more open doors when you run out of the base.', use: '/ad', everyone: ['autodoors.use'], group: 'Building' },
+  { name: 'AutoCode', first: true, title: 'Automatic code locks', why: 'Sets your code on every new lock, so you type it once.', use: '/code 1234', everyone: ['autocode.use', 'autocode.try'], group: 'Building' },
+  { name: 'RemoverTool', first: true, title: 'Remover tool', why: 'Take back a wall or box you placed in the wrong spot.', use: '/remove', everyone: ['removertool.normal'], group: 'Building' },
   { name: 'BGrade', title: 'Automatic upgrades', why: 'New walls are upgraded to stone or metal as you place them.', use: '/bgrade 2', everyone: ['bgrade.all'], group: 'Building' },
   { name: 'BaseRepair', title: 'Repair the whole base', why: 'One hit with the hammer repairs the entire base.', use: '/br', everyone: ['baserepair.use'], group: 'Building' },
-  { name: 'FurnaceSplitter', title: 'Furnace splitter', why: 'Spreads ore over a furnace the best way, by itself.', use: 'Open a furnace', everyone: ['furnacesplitter.use'], group: 'Comfort' },
+  { name: 'FurnaceSplitter', first: true, title: 'Furnace splitter', why: 'Spreads ore over a furnace the best way, by itself.', use: 'Open a furnace', everyone: ['furnacesplitter.use'], group: 'Comfort' },
   { name: 'PersonalHeli', title: 'Personal helicopter event', why: 'Call the attack helicopter when your group feels ready for it.', use: '/callheli', everyone: ['personalheli.use'], group: 'Things to do' },
-  { name: 'RaidableBases', title: 'Raidable bases', why: 'Bases guarded by bots appear on the map, so two friends still have someone to raid.', use: 'Watch the map', everyone: [], group: 'Things to do', heavy: true, needs: 'CopyPaste' },
-  { name: 'Quests', title: 'Quests', why: 'Small jobs with rewards.', use: '/q', everyone: ['quests.use'], group: 'Things to do' },
+  { name: 'RaidableBases', first: true, title: 'Raidable bases', why: 'Bases guarded by bots appear on the map, so two friends still have someone to raid. EZ Host adds six: small, medium and large.', use: 'Look for the circle on your map (G)', everyone: [], group: 'Things to do', heavy: true, needs: 'CopyPaste' },
+  { name: 'Quests', first: true, title: 'Quests', why: 'Jobs with rewards, from chopping wood to shooting down the helicopter. EZ Host adds 19.', use: '/q', everyone: ['quests.use'], group: 'Things to do' },
   { name: 'ZLevelsRemastered', title: 'Levels', why: 'Get better at gathering and crafting the more you do it.', use: '/stats', everyone: ['zlevelsremastered.use'], group: 'Things to do' },
   { name: 'BetterLoot', title: 'Better loot', why: 'Decide exactly what is in every crate.', use: 'Settings', everyone: [], group: 'Things to do' },
   { name: 'SignArtist', title: 'Pictures on signs', why: 'Put any picture from the internet on a sign.', use: '/sil link', everyone: ['signartist.url', 'signartist.text'], group: 'Fun' },
-  { name: 'DeathNotes', title: 'Death messages', why: 'Tells everyone who died, and how silly it was.', use: 'By itself', everyone: ['deathnotes.cansee'], group: 'Fun' },
+  { name: 'DeathNotes', first: true, title: 'Death messages', why: 'Tells everyone who died, and how silly it was.', use: 'By itself', everyone: ['deathnotes.cansee'], group: 'Fun' },
   { name: 'Vanish', title: 'Vanish', why: 'Admins can turn invisible.', use: '/vanish', everyone: [], admins: ['vanish.allow'], group: 'For admins' },
   { name: 'CopyPaste', title: 'Copy and paste bases', why: 'Save a building and put it down again somewhere else.', use: '/copy name, /paste name', everyone: [], admins: ['copypaste.copy', 'copypaste.paste', 'copypaste.list', 'copypaste.undo'], group: 'For admins' },
 ];
@@ -240,7 +241,10 @@ class RustPlugins {
       if (!seen.has(need) && !this.installedNames(id).includes(need)) await this.install(id, { name: need }, seen);
     }
     const result = await this.put(id, name, source, { slug: (entry && entry.slug) || slug || null, icon: entry && /^https:\/\//.test(entry.icon_url || '') ? entry.icon_url : null, version: header.version });
-    if (result.loaded) await this.allowDefaults(id, name);
+    if (result.loaded) {
+      await this.allowDefaults(id, name);
+      await this.fill(id, name);
+    }
     else if (pick.everyone || pick.admins) this.note(id, name, { rightsPending: true });
     await this.m.audit(id, 'Installed a Rust plugin', { plugin: name });
     return { ...result, name, title: header.title, use: pick.use || null, also: [...seen].filter((n) => n !== name) };
@@ -296,9 +300,27 @@ class RustPlugins {
   /** Plugins installed while the server was off get their rights once it runs. */
   async finishPending(id) {
     const waiting = Object.entries(this.notes(id)).filter(([, n]) => n.rightsPending).map(([name]) => name);
-    if (!waiting.length) return;
+    const empty = this.installedNames(id).filter((name) => STARTERS[name] && !(this.notes(id)[name] || {}).filled);
+    if (!waiting.length && !empty.length) return;
     const state = await this.state(id);
     for (const name of waiting) if ((state.get(name) || {}).loaded) await this.allowDefaults(id, name);
+    for (const name of empty) if ((state.get(name) || {}).loaded) await this.fill(id, name);
+  }
+
+  /** Give a plugin that comes empty something to start with, once. */
+  async fill(id, name) {
+    if (!STARTERS[name] || (this.notes(id)[name] || {}).filled) return;
+    try {
+      const added = await addStarter(name, { data: this.dir(id, 'data'), configs: this.dir(id, 'configs'), worldSize: this.m.readConfig(id).worldSize });
+      if (added === null) return;
+      this.note(id, name, { filled: true });
+      if (!added) return;
+      await this.m.rcon(id, `c.reload ${name}`);
+      await this.waitForLoad(id, name);
+      this.m.emit('console', id, { text: `${(PICKS.find((p) => p.name === name) || {}).title || name}: added a first set to start with.`, stream: 'system' });
+    } catch (err) {
+      this.m.emit('console', id, { text: `${name} could not be filled: ${err.message}`, stream: 'system' });
+    }
   }
 
   async setEnabled(id, name, enabled) {

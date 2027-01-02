@@ -1,23 +1,25 @@
 // The mods on a server: list them, turn them on and off, and remember which
 // ones caused problems. Turned-off mods live in mods-disabled/ next to mods/.
+// Paper servers have plugins instead, kept the same way.
 const fs = require('fs');
 const fsp = require('fs/promises');
 const path = require('path');
 const crypto = require('crypto');
-const { readModInfo } = require('./mod-metadata');
+const { readModInfo, readPluginInfo } = require('./mod-metadata');
 
 const ENABLED_DIR = 'mods';
 const DISABLED_DIR = 'mods-disabled';
 // Earlier versions of the app (and manual fixes) used this folder name.
+const PLUGIN_DIRS = ['plugins', 'plugins-disabled'];
 const LEGACY_DISABLED = ['mods-disabled (client-only)'];
 
-function cacheFile(serverDir) {
-  return path.join(serverDir, '.selfhost', 'mods-cache.json');
+function cacheFile(serverDir, plugins) {
+  return path.join(serverDir, '.selfhost', plugins ? 'plugins-cache.json' : 'mods-cache.json');
 }
 
-function readCache(serverDir) {
+function readCache(serverDir, plugins) {
   try {
-    return JSON.parse(fs.readFileSync(cacheFile(serverDir), 'utf8'));
+    return JSON.parse(fs.readFileSync(cacheFile(serverDir, plugins), 'utf8'));
   } catch {
     return {};
   }
@@ -43,12 +45,13 @@ function migrateDisabled(serverDir) {
  * [{ fileName, enabled, name, version, description, ids, depends, sha1, size, environment }]
  * Jar metadata is cached by name, size and date so later calls are quick.
  */
-function listMods(serverDir) {
-  migrateDisabled(serverDir);
-  const cache = readCache(serverDir);
+function listMods(serverDir, { plugins = false } = {}) {
+  if (!plugins) migrateDisabled(serverDir);
+  const cache = readCache(serverDir, plugins);
+  const [onDir, offDir] = plugins ? PLUGIN_DIRS : [ENABLED_DIR, DISABLED_DIR];
   const nextCache = {};
   const out = [];
-  for (const [dir, enabled] of [[ENABLED_DIR, true], [DISABLED_DIR, false]]) {
+  for (const [dir, enabled] of [[onDir, true], [offDir, false]]) {
     const full = path.join(serverDir, dir);
     if (!fs.existsSync(full)) continue;
     for (const fileName of fs.readdirSync(full)) {
@@ -58,7 +61,7 @@ function listMods(serverDir) {
       const key = `${fileName}|${stat.size}|${Math.round(stat.mtimeMs)}`;
       let info = cache[key];
       if (!info) {
-        const meta = readModInfo(file) || {};
+        const meta = (plugins ? readPluginInfo(file) : readModInfo(file)) || {};
         info = {
           name: meta.name || fileName.replace(/\.jar$/i, ''),
           version: meta.version || null,
@@ -73,8 +76,8 @@ function listMods(serverDir) {
       out.push({ fileName, enabled, size: stat.size, ...info });
     }
   }
-  fs.mkdirSync(path.dirname(cacheFile(serverDir)), { recursive: true });
-  fs.writeFileSync(cacheFile(serverDir), JSON.stringify(nextCache));
+  fs.mkdirSync(path.dirname(cacheFile(serverDir, plugins)), { recursive: true });
+  fs.writeFileSync(cacheFile(serverDir, plugins), JSON.stringify(nextCache));
   return out.sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }));
 }
 
@@ -85,14 +88,15 @@ function checkFileName(fileName) {
 }
 
 /** Turn one mod on or off by moving it between mods/ and mods-disabled/. */
-async function setModEnabled(serverDir, fileName, enabled) {
+async function setModEnabled(serverDir, fileName, enabled, { plugins = false } = {}) {
   checkFileName(fileName);
-  migrateDisabled(serverDir);
-  const from = path.join(serverDir, enabled ? DISABLED_DIR : ENABLED_DIR, fileName);
-  const to = path.join(serverDir, enabled ? ENABLED_DIR : DISABLED_DIR, fileName);
+  if (!plugins) migrateDisabled(serverDir);
+  const [onDir, offDir] = plugins ? PLUGIN_DIRS : [ENABLED_DIR, DISABLED_DIR];
+  const from = path.join(serverDir, enabled ? offDir : onDir, fileName);
+  const to = path.join(serverDir, enabled ? onDir : offDir, fileName);
   if (!fs.existsSync(from)) {
     if (fs.existsSync(to)) return; // already in that state
-    throw new Error('That mod is no longer on the server');
+    throw new Error(`That ${plugins ? 'plugin' : 'mod'} is no longer on the server`);
   }
   await fsp.mkdir(path.dirname(to), { recursive: true });
   await fsp.rename(from, to);

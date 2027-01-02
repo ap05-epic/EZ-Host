@@ -192,14 +192,14 @@ input[type=range].vital.water { --tone: var(--vital-water); }
 .player-head .rust-face img { width: auto; height: auto; }
 
 /* ---------- square corners in the two sharp themes ---------- */
-html:is([data-theme="hud"], [data-theme="cyberpunk"]) :is(.chip, .segmented, .preset, .rmap-stage, .rmap-clock, .rmap-coords, .rmap-tip, .rmap-zoom button, .rmap-list li, .plug-icon, .plug-card, .save-bar, .rslot, .rust-face img, .rust-face .icon-fallback, .vital) { border-radius: 0; }
+html:is([data-theme="hud"], [data-theme="cyberpunk"]) :is(.chip, .segmented, .preset, .rmap-stage, .rmap-clock, .rmap-coords, .rmap-tip, .rmap-zoom button, .rmap-list li, .plug-icon, .plug-card, .plug-first, .save-bar, .rslot, .rust-face img, .rust-face .icon-fallback, .vital) { border-radius: 0; }
 html[data-theme="hud"] :is(.chip, .segmented button, .rmap-clock, .rmap-coords, .changed-count, .vital-number, .rslot-count) { font-family: var(--mono); }
 html[data-theme="hud"] .preset-name { font-family: 'Rajdhani', 'Segoe UI', sans-serif; font-size: 17px; letter-spacing: .03em; }
 
 /* Ten tabs: keep them on one row in a smaller window. */
 @media (max-width: 1360px) {
-  html[data-game="rust"] .tab { padding-inline: 9px; }
-  html[data-theme="hud"][data-game="rust"] .tab { letter-spacing: 0.07em; }
+  html:not([data-game="zomboid"]) .tab { padding-inline: 9px; }
+  html[data-theme="hud"]:not([data-game="zomboid"]) .tab { letter-spacing: 0.07em; }
 }
 
 /* ---------- make it run smoothly ---------- */
@@ -214,3 +214,61 @@ html[data-theme="hud"] .preset-name { font-family: 'Rajdhani', 'Segoe UI', sans-
 .advice .good strong { font-weight: 500; }
 .advice .better .advice-mark { background: var(--warn); }
 .advice .bad .advice-mark { background: var(--danger); }
+.plug-first { display: flex; align-items: center; gap: 16px; padding: 14px 16px; margin-bottom: 6px; border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--border)); border-radius: var(--radius); background: color-mix(in srgb, var(--accent) 7%, var(--panel-2)); }
+.plug-first .btn { flex: none; }
+@media (max-width: 760px) { .plug-first { flex-direction: column; align-items: stretch; } }
+.plug-card.pick { cursor: pointer; }
+.plug-card.pick .grow { display: flex; flex-direction: column; gap: 4px; }
+.plug-card.pick:has(input:checked) { border-color: color-mix(in srgb, var(--accent) 55%, var(--border)); }
+#pack-picks > p, #extras-body > p { margin-bottom: 12px; }
+#pack-picks { margin-bottom: 18px; }
+
+/* ---------- one file for friends (Minecraft) ---------- */
+#friends-file > .tags { margin: 10px 0 14px; }
+.tag.warn { color: var(--warn); }
+.warn-text { color: var(--warn); }
+.friends-do { margin-bottom: 4px; }
+.friends-steps { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px 28px; margin: 14px 0 10px; }
+.friends-steps h4, .fold h4 { margin: 0 0 6px; font-size: 13.5px; }
+.friends-steps .steps-list, .friends-steps p { line-height: 1.6; }
+.friends-steps p + p { margin-top: 8px; }
+.friends-search { margin-top: 10px; flex-wrap: wrap; }
+.friends-custom { margin: 10px 0 8px; }
+#friends-file details .segmented { margin-top: 10px; }
+.friends-search input { flex: 1 1 220px; }
+#friends-extras .chips { margin-bottom: 10px; }
+#friends-extras .plug-cards { grid-template-columns: repeat(auto-fill, minmax(270px, 1fr)); }
+.friends-search + .plug-cards, .friends-search + p { margin-top: 12px; }
+.friends-offer { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--border); }
+.friends-offer select { width: auto; max-width: 50%; }
+.fold > summary { cursor: pointer; font-weight: 600; }
+.fold > :not(summary) { margin-top: 14px; }
+.fold > div + div { padding-top: 14px; border-top: 1px solid var(--border); }
+@media (max-width: 760px) {
+  .friends-steps { grid-template-columns: minmax(0, 1fr); }
+  .friends-offer { flex-direction: column; align-items: stretch; }
+  .friends-offer select { max-width: none; }
+}
+
+/* ---------- Controls (Minecraft) ---------- */
+.controls-clock { color: var(--muted); font-size: 13px; }
+.controls-clock strong { color: var(--text); font-size: 17px; font-variant-numeric: tabular-nums; }
+.controls-groups { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px 28px; margin-bottom: 16px; }
+.preset-row { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin-bottom: 8px; }
+.control-preset { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; padding: 11px 13px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--panel-2); color: inherit; font: inherit; text-align: left; cursor: pointer; transition: border-color .15s, transform .15s; }
+.control-preset:hover:not(:disabled) { border-color: var(--accent); transform: translateY(-1px); }
+.control-preset:active:not(:disabled) { transform: none; }
+.control-row, .control-rule { display: flex; align-items: center; gap: 16px; padding: 12px 0; border-top: 1px solid var(--border); font-weight: 400; }
+.control-row .grow, .control-rule .grow { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.control-row strong, .control-rule strong { font-weight: 500; }
+.preset-row + .control-row, .control-rules h4 + .control-rule, h3 + .control-row { border-top: 0; }
+.control-rules { display: grid; grid-template-columns: repeat(auto-fit, minmax(270px, 1fr)); gap: 0 32px; }
+.control-rules .plug-group { margin-bottom: 0; }
+.control-rule { padding: 9px 0; }
+#controls-later > p { margin-top: 12px; }
+@media (max-width: 760px) {
+  .controls-groups, .preset-row { grid-template-columns: minmax(0, 1fr); }
+  .control-row { flex-direction: column; align-items: stretch; gap: 8px; }
+  .control-row .segmented { overflow-x: auto; max-width: 100%; align-self: flex-start; }
+}
+html:is([data-theme="hud"], [data-theme="cyberpunk"]) .control-preset { border-radius: 0; }

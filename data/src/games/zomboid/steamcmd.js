@@ -7,6 +7,7 @@ const path = require('path');
 const { spawn, execFile } = require('child_process');
 const AdmZip = require('adm-zip');
 const { download } = require('../../engine/http');
+const { unpackTar } = require('../../engine/archive');
 
 const STEAMCMD_URL = 'https://steamcdn-a.akamaihd.net/client/installer/steamcmd.zip';
 const STEAMCMD_LINUX_URL = 'https://steamcdn-a.akamaihd.net/client/installer/steamcmd_linux.tar.gz';
@@ -25,23 +26,25 @@ function verifyValveSignature(exe) {
   );
 }
 
-/** SteamCMD for Linux, used to test the engine against a real server (the app itself is for Windows). */
+/** SteamCMD for Linux. It is a 32-bit program, so it needs two small system packages. */
 async function ensureSteamCmdLinux(dir, log) {
   const script = path.join(dir, 'steamcmd.sh');
-  if (fs.existsSync(script)) return script;
+  if (!fs.existsSync('/lib/ld-linux.so.2')) throw new Error('SteamCMD is a 32-bit program, and this system has no 32-bit libraries. Run the EZ Host installer again (sudo ./install.sh), which adds them. On Ubuntu and Debian this also works: sudo apt install lib32gcc-s1 lib32stdc++6');
+  // Both, so that a download that was only half unpacked is done again.
+  if (fs.existsSync(script) && fs.existsSync(path.join(dir, 'linux32', 'steamcmd'))) return script;
   await fsp.mkdir(dir, { recursive: true });
   log('Downloading SteamCMD (Valve\'s tool for installing game servers)...');
   const archive = path.join(dir, 'steamcmd_linux.tar.gz');
   await download(STEAMCMD_LINUX_URL, archive);
-  await new Promise((resolve, reject) => execFile('tar', ['-xzf', archive, '-C', dir], (err) => (err ? reject(err) : resolve())));
+  await unpackTar(archive, dir);
   await fsp.rm(archive, { force: true });
   return script;
 }
 
-/** Download SteamCMD into `dir` the first time. Returns the path to steamcmd.exe. */
-async function ensureSteamCmd(dir, log = () => {}, { game = 'Project Zomboid', linux = false } = {}) {
-  if (linux && process.platform === 'linux') return ensureSteamCmdLinux(dir, log);
-  if (process.platform !== 'win32') throw new Error(`Hosting ${game} is only supported on Windows for now`);
+/** Download SteamCMD into `dir` the first time. Returns the path to the program. */
+async function ensureSteamCmd(dir, log = () => {}) {
+  if (process.platform === 'linux') return ensureSteamCmdLinux(dir, log);
+  if (process.platform !== 'win32') throw new Error('Steam game servers run on Windows and Linux only');
   const exe = path.join(dir, 'steamcmd.exe');
   if (fs.existsSync(exe)) return exe;
   await fsp.mkdir(dir, { recursive: true });
@@ -59,8 +62,19 @@ async function ensureSteamCmd(dir, log = () => {}, { game = 'Project Zomboid', l
   return exe;
 }
 
+// What SteamCMD is doing, in plain words.
+const STAGES = [[/^download/i, 'Downloading'], [/^verif/i, 'Checking the files'], [/^(preallocat|reconfigur)/i, 'Getting ready'], [/^(stag|commit)/i, 'Putting the files in place']];
+
+/** One of SteamCMD's progress lines as { label, done, total } in bytes, or null for any other line. */
+function readProgress(line) {
+  const m = /Update state \(0x[0-9a-f]+\) (\w[\w ]*?), progress: [\d.]+ \((\d+) \/ (\d+)\)/i.exec(line);
+  if (!m) return null;
+  const [, label] = STAGES.find(([pattern]) => pattern.test(m[1])) || [null, m[1].replace(/^\w/, (c) => c.toUpperCase())];
+  return { label, done: Number(m[2]), total: Number(m[3]) };
+}
+
 /**
- * Install or update a Steam app with SteamCMD. `onProgress(percent, label)`
+ * Install or update a Steam app with SteamCMD. `onProgress({ label, done, total })`
  * follows SteamCMD's own progress lines.
  */
 function appUpdate(steamcmd, installDir, appId, { onProgress = () => {}, log = () => {}, validate = false } = {}) {
@@ -80,9 +94,9 @@ function appUpdate(steamcmd, installDir, appId, { onProgress = () => {}, log = (
         // SteamCMD colours its text on some systems; those codes mean nothing in the app's console.
         const line = raw.replace(/\x1b\[[0-9;]*m/g, '').trim();
         if (!line) continue;
-        const progress = line.match(/Update state \(0x[0-9a-f]+\) (\w[\w ]*?), progress: ([\d.]+)/i);
+        const progress = readProgress(line);
         if (progress) {
-          onProgress(Number(progress[2]), progress[1].replace(/^\w/, (c) => c.toUpperCase()));
+          onProgress(progress);
           continue;
         }
         if (/Success! App '\d+' (fully installed|already up to date)/i.test(line)) success = true;
@@ -101,4 +115,4 @@ function appUpdate(steamcmd, installDir, appId, { onProgress = () => {}, log = (
   });
 }
 
-module.exports = { ensureSteamCmd, appUpdate };
+module.exports = { ensureSteamCmd, appUpdate, readProgress };

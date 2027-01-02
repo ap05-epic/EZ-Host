@@ -4,7 +4,7 @@ const $ = (id) => document.getElementById(id);
 const state = {
   servers: [],
   selectedId: null,
-  source: 'profiles', // which "where do mods come from" tab is open
+  source: REMOTE ? 'modrinth' : 'profiles', // which "where do mods come from" tab is open
   pending: null, // what the details step will create: { kind: 'modrinth'|'profile', ... }
   profiles: null,
   totalMemoryMb: 8192,
@@ -44,6 +44,7 @@ const MAX_CONSOLE_LINES = 2000;
 const LOADER_NAMES = { fabric: 'Fabric', forge: 'Forge', neoforge: 'NeoForge', quilt: 'Quilt', vanilla: 'Vanilla' };
 const INSTALL_STEPS = ['Download mods', 'Install Java', 'Install mod loader', 'Ready'];
 const RUST_INSTALL_STEPS = ['Get Steam\'s download tool', 'Download the Rust server', 'Ready'];
+const ZOMBOID_INSTALL_STEPS = ['Get Steam\'s download tool', 'Download the Zomboid server', 'Prepare the world', 'Ready'];
 
 // ---------- helpers ----------
 
@@ -154,11 +155,11 @@ function setupRamSlider(input, label, value, hint) {
       hint.textContent =
         state.game === 'zomboid'
           ? mb < 4096 ? 'Fine for a few friends with few mods. Lots of mods need more.'
-            : mb > state.totalMemoryMb * 0.6 ? `This PC has ${formatMb(state.totalMemoryMb)}. Leave some for Windows and Project Zomboid itself.`
-            : `Good for most Zomboid servers. This PC has ${formatMb(state.totalMemoryMb)} in total.`
+            : mb > state.totalMemoryMb * 0.6 ? `${PLACE_START} has ${formatMb(state.totalMemoryMb)}. Leave some for ${REMOTE ? 'everything else that runs there' : 'Windows and Project Zomboid itself'}.`
+            : `Good for most Zomboid servers. ${PLACE_START} has ${formatMb(state.totalMemoryMb)} in total.`
         : mb < 4096 ? 'Fine for small packs. Big modpacks may run out of memory.'
-        : mb > state.totalMemoryMb * 0.6 ? `This PC has ${formatMb(state.totalMemoryMb)}. Leave some for Windows and Minecraft itself.`
-        : `Good for most modpacks. This PC has ${formatMb(state.totalMemoryMb)} in total.`;
+        : mb > state.totalMemoryMb * 0.6 ? `${PLACE_START} has ${formatMb(state.totalMemoryMb)}. Leave some for ${REMOTE ? 'everything else that runs there' : 'Windows and Minecraft itself'}.`
+        : `Good for most modpacks. ${PLACE_START} has ${formatMb(state.totalMemoryMb)} in total.`;
     }
   };
   input.oninput = update;
@@ -215,7 +216,7 @@ const GAME_TEXT = {
   minecraft: {
     button: '+ New Minecraft server',
     title: 'Host a modded Minecraft server',
-    text: 'Pick a modpack or one of your CurseForge profiles. EZ Host installs everything it needs, runs the server on this PC, and gives you an address your friends can join from anywhere.',
+    text: 'Pick a modpack or one of your CurseForge profiles. EZ Host installs everything it needs, runs the server, and gives you an address your friends can join from anywhere.',
   },
   zomboid: {
     button: '+ New Zomboid server',
@@ -225,7 +226,7 @@ const GAME_TEXT = {
   rust: {
     button: '+ New Rust server',
     title: 'Host a Rust server',
-    text: 'Make a private island for you and your friends, with your own map and rules. It runs on this PC for free, and the app helps your router let your friends in.',
+    text: `Make a private island for you and your friends, with your own map and rules. It runs on ${PLACE} for free, and the app helps your router let your friends in.`,
   },
 };
 /** The picture for games without their own server icon. */
@@ -339,8 +340,9 @@ function openNewServer() {
 async function selectSource(source) {
   state.source = source;
   document.querySelectorAll('.source-tab').forEach((t) => t.classList.toggle('active', t.dataset.source === source));
-  for (const s of ['profiles', 'modrinth', 'file', 'vanilla']) $(`source-${s}`).classList.toggle('hidden', s !== source);
+  for (const s of ['profiles', 'modrinth', 'file', 'vanilla', 'paper']) $(`source-${s}`).classList.toggle('hidden', s !== source);
   if (source === 'profiles') await loadProfiles();
+  if (source === 'paper') Extras.showPlugins();
   if (source === 'modrinth') {
     if (!$('search-results').children.length) search('');
     $('search-input').focus();
@@ -372,6 +374,7 @@ async function loadProfiles(force = false) {
 let searchSeq = 0;
 async function search(query) {
   const seq = ++searchSeq;
+  Extras.showPacks(query);
   $('search-status').textContent = 'Searching…';
   const result = await attempt(() => api.searchModpacks(query, { limit: 30 }));
   if (seq !== searchSeq || !result) return;
@@ -427,7 +430,7 @@ async function chooseModrinthPack(hit) {
   state.pending = { kind: 'modrinth', hit, versions: [] };
   $('version-field').classList.remove('hidden');
   $('mc-version-field').classList.add('hidden');
-  openDetails({ title: hit.title, description: hit.description, iconUrl: hit.iconUrl, name: hit.title, ram: recommendedRam(150) });
+  openDetails({ title: hit.title, description: hit.description, iconUrl: hit.iconUrl, name: hit.title, ram: hit.memoryMb ? Math.min(hit.memoryMb, recommendedRam(300)) : recommendedRam(150) });
   const select = $('pack-version');
   select.replaceChildren(el('option', {}, 'Loading versions…'));
   select.disabled = true;
@@ -441,7 +444,7 @@ async function chooseModrinthPack(hit) {
   }
   select.replaceChildren(
     ...versions.map((v) =>
-      el('option', { value: v.id }, `${v.versionNumber} · Minecraft ${v.gameVersions.join(', ')} · ${v.loaders.map((l) => LOADER_NAMES[l] || l).join(', ')}`)
+      el('option', { value: v.id, selected: v.recommended ? '' : null }, `${v.versionNumber}${v.type && v.type !== 'release' ? ' (test version)' : ''} · Minecraft ${v.gameVersions.join(', ')} · ${v.loaders.map((l) => LOADER_NAMES[l] || l).join(', ')}`)
     )
   );
   select.disabled = false;
@@ -455,21 +458,25 @@ function updateVersionMeta() {
   if (v) $('version-meta').textContent = `Released ${new Date(v.datePublished).toLocaleDateString()} · ${formatMb(Math.max(1, Math.round(v.file.size / 1048576)))} download`;
 }
 
-async function chooseVanilla() {
-  state.pending = { kind: 'vanilla' };
+/** Plain Minecraft on Paper, with the plugins that were ticked. */
+const choosePaper = (plugins) => chooseVanilla({ plugins });
+
+async function chooseVanilla({ plugins = null } = {}) {
+  const pending = { kind: 'vanilla', plugins };
+  state.pending = pending;
   $('version-field').classList.add('hidden');
   $('mc-version-field').classList.remove('hidden');
   openDetails({
-    title: 'Plain Minecraft',
-    description: 'A normal Minecraft server with no mods.',
+    title: plugins ? 'Minecraft with plugins' : 'Plain Minecraft',
+    description: plugins ? `Runs Paper with ${plugins.length} ${plugins.length === 1 ? 'plugin' : 'plugins'}. Friends join with the normal game.` : 'A normal Minecraft server with no mods.',
     name: 'Minecraft',
     ram: Math.min(3072, recommendedRam(0)),
   });
   const select = $('mc-version');
   select.replaceChildren(el('option', {}, 'Loading versions…'));
   select.disabled = true;
-  const versions = await attempt(() => api.minecraftVersions());
-  if (!versions || state.pending.kind !== 'vanilla') return;
+  const versions = await attempt(async () => (plugins ? (await api.paperVersions()).map((id) => ({ id })) : api.minecraftVersions()));
+  if (!versions || state.pending !== pending) return;
   select.replaceChildren(...versions.map((v) => el('option', { value: v.id }, v.id)));
   select.disabled = false;
   const syncName = () => {
@@ -483,8 +490,8 @@ async function chooseVanilla() {
 
 // ---------- Project Zomboid: new server ----------
 
-const zbCard = ({ title, sub, tags = [], image = null, glyph = '☣', label = 'Project Zomboid', selected = false, onclick }) =>
-  el('button', { class: `pack-card${selected ? ' selected' : ''}`, type: 'button', onclick },
+const zbCard = ({ title, sub, tags = [], image = null, glyph = '☣', label = 'Project Zomboid', selected = false, whole = false, onclick }) =>
+  el('button', { class: `pack-card${selected ? ' selected' : ''}${whole ? ' whole' : ''}`, type: 'button', onclick },
     image ? el('img', { src: image, alt: '' }) : el('div', { class: 'icon-fallback' }, glyph),
     el('div', {}, el('div', { class: 'launcher' }, label), el('div', { class: 'title' }, title), el('div', { class: 'desc' }, sub),
       el('div', { class: 'tags' }, tags.filter(Boolean).map((t) => el('span', { class: 'tag' }, t)))));
@@ -518,6 +525,15 @@ async function openZomboidNew() {
   $('zbnew-ram').oninput = () => { slide(); zbRamSuggestion(); };
   $('zbnew-max').oninput = zbRamSuggestion;
   renderZomboidNew();
+  api.zomboidSuggestions().catch(() => null).then((s) => {
+    if (!s || !state.zbNew) return;
+    const first = s.mods.filter((m) => m.first);
+    state.zbNew.good = [
+      ...(first.length ? [{ id: 'first', title: 'Good first mods', why: `${first.map((m) => m.title).join(', ')}. Tested together on a real server.`, items: first.length, mods: first.map((m) => m.workshopId), preview: null }] : []),
+      ...s.collections,
+    ];
+    renderZomboidNew();
+  });
   state.zbNew.configs = (await attempt(() => api.zomboidLocalConfigs())) || [];
   renderZomboidNew();
   fill($('zbnew-notes'), 'Looking for your Workshop collections on Steam…');
@@ -530,11 +546,12 @@ async function openZomboidNew() {
 function collectionCards(list, selectedId, onPick) {
   return list.map((c) => zbCard({
     title: c.title,
-    sub: [c.source, c.account ? `on ${c.account}` : null].filter(Boolean).join(' '),
-    tags: [`${c.items} items`],
+    sub: c.why ? [c.why, c.note].filter(Boolean).join(' ') : [c.source, c.account ? `on ${c.account}` : null].filter(Boolean).join(' '),
+    tags: [c.items ? `${c.items} ${c.mods ? 'mods' : 'items'}` : null],
     image: c.preview,
-    label: 'Workshop collection',
+    label: c.mods ? 'Our pick' : c.why ? 'Good collection' : 'Workshop collection',
     selected: selectedId === c.id,
+    whole: Boolean(c.why),
     onclick: () => onPick(c),
   }));
 }
@@ -560,7 +577,7 @@ function renderZomboidNew() {
     zbCard({ title: 'Game default', sub: 'Zomboid\'s standard server rules.', glyph: '⚙', label: 'World', selected: !z.preset, onclick: () => { z.preset = null; renderZomboidNew(); } }),
     z.presets.map((p) => zbCard({ title: p.name, sub: p.description || 'One of the game\'s own presets.', glyph: '☣', label: 'World', selected: z.preset === p.id, onclick: () => { z.preset = p.id; renderZomboidNew(); } })));
   const found = z.found ? z.found.collections : [];
-  const list = [...z.extra, ...found.filter((c) => !z.extra.some((x) => x.id === c.id))];
+  const list = [...z.extra, ...(z.good || []), ...found].filter((c, i, all) => all.findIndex((x) => x.id === c.id) === i);
   fill($('zbnew-collections'),
     zbCard({ title: z.copyFrom ? 'Keep its mods' : 'No mods', sub: z.copyFrom ? 'Only the mods the copied server already uses.' : 'Plain Project Zomboid. You can add mods later.', glyph: '∅', label: 'Mods', selected: !z.collection, onclick: () => { z.collection = null; renderZomboidNew(); } }),
     collectionCards(list, z.collection && z.collection.id, (c) => {
@@ -586,7 +603,7 @@ async function previewCollectionLink(input, button) {
   button.textContent = 'Checking…';
   try {
     const c = await attempt(() => api.previewZomboidCollection(link));
-    return c ? { ...c, source: 'From a link', preview: null } : null;
+    return c ? { ...c, source: 'From a link' } : null;
   } finally {
     button.disabled = false;
     button.textContent = button.dataset.label;
@@ -629,7 +646,8 @@ async function createZomboidServer(event) {
     name,
     memoryMb: Number($('zbnew-ram').value),
     copyFrom: z.copyFrom,
-    collectionId: z.collection ? z.collection.id : null,
+    collectionId: z.collection && !z.collection.mods ? z.collection.id : null,
+    mods: z.collection && z.collection.mods ? z.collection.mods : null,
     preset: z.copyFrom ? null : z.preset,
     options: z.copyFrom ? null : {
       Open: !$('zbnew-whitelist').checked,
@@ -674,12 +692,12 @@ async function addCollection(c) {
   const s = current();
   if (!s) return;
   if (s.status !== 'stopped') return toast('Stop the server before adding mods', true);
-  const ok = await confirmDialog(`Download and turn on the ${c.items} items in "${c.title}"? Mods already on stay on.`, { title: 'Add collection', confirmText: 'Add mods', danger: false });
+  const ok = await confirmDialog(c.items === 1 ? `Download and turn on "${c.title}"?` : `Download and turn on the ${c.items} items in "${c.title}"?${c.note ? ` Good to know: ${c.note}` : ''} Mods already on stay on.`, { title: c.items === 1 ? 'Add mod' : 'Add collection', confirmText: c.items === 1 ? 'Add mod' : 'Add mods', danger: false });
   if (!ok) return;
   toast(`Adding "${c.title}". Progress shows in the Console tab.`);
   const r = await attempt(() => api.installZomboidCollection(s.id, c.id));
   if (r) {
-    toast(`Turned on ${r.added} mod(s) from "${c.title}".${r.unreadable ? ` ${r.unreadable} item(s) are maps or could not be read.` : ''}`);
+    toast(`Turned on ${r.added} mod(s) from "${c.title}".${r.maps ? ` It has new places for the map: they appear where nobody has been yet.` : ''}${r.unreadable ? ` ${r.unreadable} item(s) could not be read; the server still downloads them.` : ''}`);
     loadMods();
   }
 }
@@ -889,7 +907,7 @@ function checkCreateForm() {
     [name.value.trim().length > 0, 'Give the server a name.', name],
     [!vanilla || Boolean($('mc-version').value), 'Choose a Minecraft version.'],
     [!pack || Boolean($('pack-version').value), 'Choose a modpack version.'],
-    [Number($('server-ram').value) >= 2048, 'Give the server at least 2 GB of memory.'],
+    [Number($('server-ram').value) >= 1024, 'Give the server at least 1 GB of memory.'],
   ]);
 }
 
@@ -902,7 +920,7 @@ async function createServer(event) {
   const common = { name: $('server-name').value.trim(), memoryMb: Number($('server-ram').value) };
   const created = await attempt(() =>
     p.kind === 'profile' ? api.createFromProfile({ ...common, profileId: p.profile.id })
-    : p.kind === 'vanilla' ? api.createVanilla({ ...common, minecraft: $('mc-version').value })
+    : p.kind === 'vanilla' ? api.createVanilla({ ...common, minecraft: $('mc-version').value, plugins: p.plugins })
     : api.createFromModrinth({ ...common, projectId: p.hit.id, versionId: $('pack-version').value })
   );
   if (created) {
@@ -948,7 +966,7 @@ async function openServer(id) {
 function renderServer(s) {
   document.documentElement.dataset.game = s.game || 'minecraft';
   document.querySelector('.tab[data-tab="world"]').textContent = s.game === 'zomboid' || s.game === 'rust' ? 'Map' : 'World';
-  document.querySelector('.tab[data-tab="mods"]').textContent = s.game === 'rust' ? 'Plugins' : 'Mods';
+  document.querySelector('.tab[data-tab="mods"]').textContent = s.game === 'rust' || s.software === 'paper' ? 'Plugins' : 'Mods';
   if (s.startup) state.startup[s.id] = s.startup;
   else if (s.status !== 'starting') delete state.startup[s.id];
   $('srv-name').textContent = s.name;
@@ -956,6 +974,7 @@ function renderServer(s) {
   const parts = [];
   if (s.game === 'zomboid') parts.push('Project Zomboid', s.packName && s.packName !== 'Project Zomboid' ? s.packName : null);
   else if (s.game === 'rust') parts.push('Rust', `map size ${s.rust.worldSize}`, `seed ${s.rust.seed}`);
+  else if (s.software === 'paper') parts.push('With plugins');
   else if (s.loader === 'vanilla') parts.push('No mods');
   else if (s.packName) parts.push(`${s.packName} ${s.packVersion || ''}`.trim());
   if (s.minecraft) parts.push(`Minecraft ${s.minecraft}`);
@@ -1000,9 +1019,13 @@ function renderStatus(s) {
         ? `${startup.label || 'Starting Minecraft server'}. Large Forge packs can take several minutes; Console shows the latest details.`
         : 'Loading mods and the world. Large modpacks can take several minutes.';
   } else if (s.status === 'running') {
-    help = players.length ? 'Players online:' : s.game === 'rust' ? 'Your server is up. Send your friends the link from Friends\' setup.' : 'Your server is up. Share the address below with your friends.';
+    help = players.length ? 'Players online:' : s.game === 'rust' ? 'Your server is up. Friends\' setup shows how your friends join.' : 'Your server is up. Share the address below with your friends.';
   } else if (s.status === 'stopping') {
     help = 'Saving the world…';
+  } else if (s.notStarted) {
+    problem = true;
+    dot = 'error';
+    help = `It did not come back by itself after the last restart. ${s.notStarted}`;
   } else if (s.crashed) {
     problem = true;
     dot = 'error';
@@ -1062,7 +1085,7 @@ function renderStartup(id) {
   const seconds = Math.max(0, Math.floor((Date.now() - (info.startedAt || Date.now())) / 1000));
   elapsed.textContent = `${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}`;
   $('startup-guidance').textContent = isRust()
-    ? (seconds >= 900 ? 'This is taking longer than usual. Check Console for errors.' : 'You can keep using this PC. Friends can join once it says Running.')
+    ? (seconds >= 900 ? 'This is taking longer than usual. Check Console for errors.' : `${REMOTE ? 'You can close this window; it keeps going.' : 'You can keep using this PC.'} Friends can join once it says Running.`)
     : seconds >= 300
     ? 'This is taking a while. Check Console for errors or a stalled download; the elapsed time and current phase are shown above.'
     : zb ? 'With many Workshop mods this can take several minutes. Check Console for details.'
@@ -1083,31 +1106,71 @@ function renderStartup(id) {
   }
 }
 
-/** Map install messages to the four friendly steps. */
+/** Map install messages to the friendly steps. */
 function noteInstallMessage(id, message) {
   const info = state.install[id] || (state.install[id] = { step: 0 });
-  if (/Checking for Rust server updates/.test(message)) info.step = Math.max(info.step, 1);
+  const game = (state.servers.find((s) => s.id === id) || {}).game;
+  if (game === 'rust' || game === 'zomboid') {
+    const steps = game === 'rust' ? RUST_INSTALL_STEPS : ZOMBOID_INSTALL_STEPS;
+    if (/^(Downloading the (Rust|Project Zomboid) dedicated server|Checking for .* server updates)/.test(message)) info.step = Math.max(info.step, 1);
+    else if (/^Install complete/.test(message)) info.step = steps.length - 1;
+    return;
+  }
   if (/Java/.test(message)) info.step = Math.max(info.step, 1);
   if (/(Fabric|Quilt|Forge|NeoForge) .*(installer|launcher)|Installing (Forge|NeoForge|Quilt)|Minecraft .* server\.\.\./.test(message)) info.step = Math.max(info.step, 2);
   if (/Install complete/.test(message)) info.step = 3;
 }
 
+/** New numbers for the install bar. Also remembers the last half minute, to say how long it still takes. */
+function noteInstallProgress(id, { label, done, total }, now = Date.now()) {
+  const info = state.install[id] || (state.install[id] = { step: 0 });
+  if (info.label !== label || info.total !== total || !info.seen) info.seen = [];
+  Object.assign(info, { label, done, total });
+  info.seen.push([now, done]);
+  while (info.seen.length > 2 && now - info.seen[0][0] > 30000) info.seen.shift();
+  // The numbers can come before, or without, the line in the console that starts the step.
+  if (/^(Rust|Zomboid) server:/.test(label)) info.step = Math.max(info.step, 1);
+  if (/^(Preparing world settings|Workshop mods)$/.test(label)) info.step = Math.max(info.step, 2);
+}
+
+/** "about 3 minutes left", or nothing while there is too little to go by. */
+function timeLeft(seen, total) {
+  const [[from, had], [to, has]] = [seen[0], seen[seen.length - 1]];
+  if (to - from < 6000 || has <= had) return '';
+  const seconds = (total - has) / ((has - had) / ((to - from) / 1000));
+  if (seconds > 6 * 3600) return '';
+  if (seconds < 50) return 'less than a minute left';
+  const minutes = Math.round(seconds / 60);
+  return minutes < 90 ? `about ${minutes} ${minutes === 1 ? 'minute' : 'minutes'} left` : `about ${Math.round(minutes / 60)} hours left`;
+}
+
+/** What the install bar says: [what it is doing and how far, percent and time left]. */
+function installText({ label, done, total, seen = [] }) {
+  const percent = `${Math.min(100, Math.floor((done / total) * 100))} %`;
+  if (label === 'Mods') return [`${done} of ${total} files`, percent];
+  if (label === 'Workshop mods') return [`${done} of ${total} Workshop mods`, percent];
+  if (label === 'Preparing world settings') return [label, percent];
+  const size = (bytes) => (total >= 1024 ** 3 ? `${(bytes / 1024 ** 3).toFixed(1)} GB` : `${Math.round(bytes / 1048576)} MB`);
+  const what = label === 'Modpack' ? 'the modpack' : String(label || '').replace(/^.*: /, '');
+  const left = /^(Checking|Getting|Putting)/.test(what) ? '' : timeLeft(seen.length ? seen : [[0, 0]], total);
+  return [`${/^(Checking|Getting|Putting|Downloading)/.test(what) ? what : `Downloading ${what}`.trim()} · ${size(done)} of ${size(total)}`, [percent, left].filter(Boolean).join(' · ')];
+}
+
 function renderInstall(id) {
   const info = state.install[id] || { step: 0 };
+  const zb = current() && current().game === 'zomboid';
   $('install-steps').replaceChildren(
-    ...(isRust() ? RUST_INSTALL_STEPS : INSTALL_STEPS).map((label, i) => el('li', { class: i < info.step ? 'done' : i === info.step ? 'active' : '' }, label))
+    ...(isRust() ? RUST_INSTALL_STEPS : zb ? ZOMBOID_INSTALL_STEPS : INSTALL_STEPS).map((label, i) => el('li', { class: i < info.step ? 'done' : i === info.step ? 'active' : '' }, label))
   );
   const bar = $('progress-bar');
   if (info.total) {
     bar.classList.remove('indeterminate');
-    bar.style.width = `${Math.round((info.done / info.total) * 100)}%`;
-    $('progress-label').textContent = info.label === 'Mods'
-      ? `${info.done} of ${info.total} files`
-      : `${formatMb(Math.round(info.done / 1048576))} of ${formatMb(Math.round(info.total / 1048576))}`;
+    bar.style.width = `${Math.min(100, (info.done / info.total) * 100)}%`;
+    $('progress-label').replaceChildren(...installText(info).map((text) => el('span', {}, text)));
   } else {
     bar.classList.add('indeterminate');
     bar.style.width = '';
-    $('progress-label').textContent = '';
+    $('progress-label').textContent = !(isRust() || zb) ? '' : info.step === 0 ? 'This part takes up to a minute.' : info.step === 1 ? 'Connecting to Steam. The download starts in a moment.' : '';
   }
 }
 
@@ -1118,7 +1181,7 @@ async function loadShare(id) {
   const info = await attempt(() => api.joinInfo(id));
   if (!info || id !== state.selectedId) return;
   state.join[id] = info;
-  const rows = [['On this PC', info.local], ...info.lan.map((l) => ['Same Wi-Fi / home network', l.address])];
+  const rows = [...(REMOTE ? [] : [['On this PC', info.local]]), ...info.lan.map((l) => ['Same Wi-Fi / home network', l.address])];
   $('lan-addresses').replaceChildren(
     ...rows.map(([who, address]) => el('div', { class: 'address' }, el('span', { class: 'who' }, who), el('code', {}, address), copyButton(address)))
   );
@@ -1131,14 +1194,14 @@ function renderZomboidJoin() {
   if (!s || s.game !== 'zomboid') return;
   const t = state.tunnels[s.id] || {};
   const info = state.join[s.id];
-  const address = t.address || (info && ((info.lan[0] && info.lan[0].address) || info.local)) || '';
+  const address = t.address || (info && (info.tailscale || (info.lan[0] && info.lan[0].address) || info.local)) || '';
   const cut = address.lastIndexOf(':');
   const ip = cut > 0 ? address.slice(0, cut) : address;
   const port = cut > 0 ? address.slice(cut + 1) : String(s.port || 16261);
   const box = (label, value) => el('div', { class: 'zb-join-box' }, el('span', { class: 'muted small' }, label),
     el('div', { class: 'row' }, el('code', {}, value || '—'), value ? copyButton(value) : null));
   fill($('zb-join'),
-    t.address ? null : el('p', { class: 'muted small' }, 'Set up the online address above so friends outside your home can join. Until then this is your home-network address.'),
+    t.address ? null : info && info.tailscale ? el('p', { class: 'muted small' }, `This is the private Tailscale address. Friends need Tailscale, and you share ${REMOTE ? PLACE : 'this PC'} with them there once.`) : el('p', { class: 'muted small' }, 'Set up the online address above so friends outside your home can join. Until then this is your home-network address.'),
     el('div', { class: 'zb-join-boxes' }, box('IP', ip), box('Port', port)),
     el('ol', { class: 'zb-join-steps' },
       el('li', {}, 'Open Project Zomboid and click ', el('strong', {}, 'Join'), '.'),
@@ -1202,10 +1265,21 @@ function renderOnlineBox() {
   } else {
     content = el('p', { class: 'muted' }, 'Start the server to get its online address. Each server gets its own.');
   }
-  $('online-box').replaceChildren(content);
+  const info = state.join[s.id];
+  if (!info || !info.tailscale) $('online-box').replaceChildren(content);
+  else {
+    // The private way first. A public address stays possible, one click further.
+    const open = $('online-box').querySelector('details.public');
+    $('online-box').replaceChildren(
+      el('div', { class: 'address-big' }, el('code', {}, info.tailscale), copyButton(info.tailscale)),
+      el('p', { class: 'muted small' }, `Private, over Tailscale: works for you, and for friends you share ${REMOTE ? PLACE : 'this PC'} with there. Your router stays closed and nothing is public.`),
+      tailscaleLimit(info.gamePorts),
+      t.address ? content : el('details', { class: 'lan public', open: (open && open.open) || p.state === 'linking' ? '' : null },
+        el('summary', {}, 'Or give it a public address that works without Tailscale'), content));
+  }
 
   $('playit-settings-text').textContent = p.linked
-    ? 'This PC is linked to playit.gg. Disconnecting removes the link from this PC only.'
+    ? `${PLACE_START} is linked to playit.gg. Disconnecting removes the link from here only.`
     : 'Not connected.';
   $('playit-unlink').disabled = !p.linked;
 }
@@ -2467,7 +2541,7 @@ async function deleteServer(s) {
     toast('Stop the server before deleting it.', true);
     return;
   }
-  if (!(await confirmDialog("Its world, mods, and settings will be permanently removed from this PC. This can't be undone.", {
+  if (!(await confirmDialog("Its world, mods, and settings will be permanently removed. This can't be undone.", {
     title: `Delete "${s.name}"?`, confirmText: 'Delete server',
   }))) return;
   if (await attempt(async () => (await api.deleteServer(s.id), true))) {
@@ -2485,7 +2559,7 @@ async function deleteServer(s) {
 
 function switchTab(name) {
   document.querySelectorAll('.tab').forEach((t) => t.classList.toggle('active', t.dataset.tab === name));
-  for (const tab of ['friends', 'players', 'mods', 'world', 'rules', 'console', 'backups', 'files', 'tools', 'settings']) $(`tab-${tab}`).classList.toggle('hidden', name !== tab);
+  for (const tab of ['friends', 'controls', 'players', 'mods', 'world', 'rules', 'console', 'backups', 'files', 'tools', 'settings']) $(`tab-${tab}`).classList.toggle('hidden', name !== tab);
   const rust = isRust();
   $('view-server').classList.toggle('wide', rust && ['world', 'players'].includes(name));
   $('view-server').classList.toggle('rust-map-open', rust && name === 'world');
@@ -2497,6 +2571,7 @@ function switchTab(name) {
   if (name === 'mods' && !rust) {
     loadMods();
     if (current() && current().game === 'zomboid') loadServerCollections();
+    if (!rust) Extras.open(state.selectedId);
   }
   if (name === 'tools') loadPerformance();
   if (name === 'settings') loadServerIcon();
@@ -2523,6 +2598,8 @@ function switchTab(name) {
   if (name === 'backups') loadBackupsTasks();
   if (name === 'files') loadFiles();
   if (name === 'friends') loadFriends();
+  if (name === 'controls') Controls.open(state.selectedId);
+  else Controls.close();
   if (name === 'console') $('console').scrollTop = $('console').scrollHeight;
   clearInterval(state.metricsTimer);
   if (name === 'tools') {
@@ -2576,6 +2653,9 @@ function modRow(m, running) {
 function renderZomboidMods() {
   const data = state.mods;
   const running = data.running;
+  $('mods-title').textContent = 'Mods on this server';
+  $('mods-search').placeholder = 'Search mods';
+  $('mods-running-note').textContent = 'Stop the server to turn mods on or off.';
   $('mods-running-note').classList.toggle('hidden', !running);
   $('mods-count').textContent = `${data.enabledCount} on · ${data.workshopCount} Workshop items in the download list`;
   const toggle = (mod) => {
@@ -2607,7 +2687,7 @@ function renderZomboidMods() {
     .filter((i) => i.mods.length)
     .sort((a, b) => b.mods.some((m) => m.enabled) - a.mods.some((m) => m.enabled) || a.title.localeCompare(b.title));
   fill($('mods-list'),
-    data.items.length ? null : el('li', { class: 'muted' }, 'No Project Zomboid Workshop mods found in your Steam downloads. Subscribe to mods in the Steam Workshop and they appear here.'),
+    data.items.length ? null : el('li', { class: 'muted' }, 'No mods yet. Pick some below, or add a collection above.'),
     items.slice(0, 300).map((i) => el('li', { class: 'zb-item' },
       el('div', { class: 'zb-item-title' }, i.title, el('span', { class: 'badge' }, `Workshop ${i.workshopId}`)),
       el('ul', { class: 'mod-list' }, i.mods.map(modRowZ)))));
@@ -2618,6 +2698,10 @@ function renderMods() {
   const data = state.mods;
   if (!data) return;
   const running = data.running;
+  const what = data.plugins ? 'plugins' : 'mods';
+  $('mods-title').textContent = data.plugins ? 'Plugins on this server' : 'Mods on this server';
+  $('mods-search').placeholder = `Search ${what}`;
+  $('mods-running-note').textContent = `Stop the server to turn ${what} on or off.`;
   $('mods-running-note').classList.toggle('hidden', !running);
   const problems = data.mods.filter((m) => m.issue || (m.clientOnly && m.enabled));
   $('mods-problems').classList.toggle('hidden', !problems.length);
@@ -2630,7 +2714,7 @@ function renderMods() {
     (!q || m.name.toLowerCase().includes(q) || m.fileName.toLowerCase().includes(q)) &&
     (filter === 'all' || (filter === 'on' && m.enabled) || (filter === 'off' && !m.enabled) || (filter === 'client' && m.clientOnly)));
   fill($('mods-list'),
-    data.mods.length ? null : el('li', { class: 'muted' }, data.loader === 'vanilla' ? 'Plain Minecraft servers have no mods.' : 'No mods yet.'),
+    data.mods.length ? null : el('li', { class: 'muted' }, data.plugins ? 'No plugins yet. Pick some below.' : data.loader === 'vanilla' ? 'Plain Minecraft servers have no mods.' : 'No mods yet.'),
     data.mods.length && !shown.length ? el('li', { class: 'muted' }, 'No mods match.') : null,
     shown.slice(0, 600).map((m) => modRow(m, running)));
 }
@@ -2651,7 +2735,7 @@ async function loadPerformance() {
   // Memory
   const memRow = el('div', { class: 'row wrap' },
     el('span', {}, `Memory: ${formatMb(a.memoryMb)}`),
-    el('span', { class: 'muted small' }, `Suggested for ${a.modCount} mods on this PC (${formatMb(a.systemMemoryMb)}): ${formatMb(a.recommendedMemoryMb)}`));
+    el('span', { class: 'muted small' }, `Suggested for ${a.modCount} mods on ${PLACE} (${formatMb(a.systemMemoryMb)}): ${formatMb(a.recommendedMemoryMb)}`));
   if (Math.abs(a.memoryMb - a.recommendedMemoryMb) >= 1024) {
     const b = el('button', { class: 'btn', type: 'button' }, `Use ${formatMb(a.recommendedMemoryMb)}`);
     b.onclick = async () => {
@@ -2732,7 +2816,7 @@ async function updateMetrics() {
     [GAME_GLYPH[current()?.game] ? 'Server memory' : 'Java memory', m.memoryUsedMb == null ? '—' : `${formatMb(m.memoryUsedMb)}${isRust() ? '' : ` / ${formatMb(current()?.memoryMb || 0)}`}`],
     ['Host memory', `${formatMb(m.systemMemoryUsedMb)} / ${formatMb(m.systemMemoryMb)}`],
     ['Players', `${m.playerCount} / ${m.maxPlayers || '—'}`],
-    isRust() ? ['Server speed', m.fps == null ? '—' : `${m.fps} FPS`] : ['Tick rate', m.tps == null ? 'Unavailable' : `${m.tps.toFixed(1)} TPS${m.msPerTick != null ? ` · ${m.msPerTick} ms per tick` : ''}`],
+    isRust() ? ['Server speed', m.fps == null ? '—' : m.resting ? 'Resting, nobody is online' : `${m.fps} FPS`] : ['Tick rate', m.tps == null ? 'Unavailable' : `${m.tps.toFixed(1)} TPS${m.msPerTick != null ? ` · ${m.msPerTick} ms per tick` : ''}`],
     ['Server files', `${formatBytes(m.diskBytes)}${m.diskScanLimited ? '+' : ''}`],
   ].filter(([label]) => !(current()?.game === 'zomboid' && label === 'Tick rate'));
   $('metrics-grid').replaceChildren(...rows.map(([label, value], index) => {
@@ -2775,17 +2859,17 @@ async function loadCohostUi() {
   state.auth = (await attempt(() => api.cohostStatus())) || state.auth;
   $('auth-current').textContent = state.auth.host ? 'Signed in as host' : `Signed in as ${state.auth.username}`;
   $('cohost-owner-tools').classList.toggle('hidden', !state.auth.host);
-  $('cohost-logout').classList.toggle('hidden', state.auth.host);
-  $('cohost-login-form').classList.toggle('hidden', !state.auth.host);
+  $('cohost-logout').classList.toggle('hidden', state.auth.host && !REMOTE);
+  $('cohost-login-form').classList.toggle('hidden', !state.auth.host || REMOTE);
   for (const id of ['status-lan', 'live-status-start', 'live-status-stop', 'live-status-open', 'live-status-copy']) $(id).classList.toggle('hidden', !hasPermission('settings'));
   $('disk-warning-limit').parentElement.classList.toggle('hidden', !hasPermission('settings'));
   $('disk-warning-save').classList.toggle('hidden', !hasPermission('settings'));
-  const tabPermissions = { friends: 'server', players: 'players', world: 'server', rules: 'settings', console: 'console', backups: 'backups', files: 'files', settings: 'settings' };
+  const tabPermissions = { friends: 'server', controls: 'server', players: 'players', world: 'server', rules: 'settings', console: 'console', backups: 'backups', files: 'files', settings: 'settings' };
   for (const button of document.querySelectorAll('.tab')) {
     const permission = tabPermissions[button.dataset.tab];
     button.classList.toggle('hidden', Boolean(permission && !hasPermission(permission)));
   }
-  for (const [id, permission] of [['metrics-card', 'server'], ['software-card', 'settings'], ['pack-update-card', 'settings'], ['plugin-card', 'tools'], ['bedrock-card', 'tools'], ['tool-share-card', 'server'], ['notification-card', 'settings'], ['command-card', 'tools'], ['activity-card', 'server'], ['sftp-card', 'settings']]) {
+  for (const [id, permission] of [['metrics-card', 'server'], ['software-card', 'settings'], ['pack-update-card', 'settings'], ['bedrock-card', 'tools'], ['tool-share-card', 'server'], ['notification-card', 'settings'], ['command-card', 'tools'], ['activity-card', 'server'], ['sftp-card', 'settings']]) {
     $(id).classList.toggle('hidden', !hasPermission(permission));
   }
   if (state.auth.host) {
@@ -2904,28 +2988,12 @@ function renderLiveStatus() {
   $('live-status-details').textContent = `Live page: ${addresses.join(' · ')}${info.lanAccess ? ' · LAN enabled' : ' · this PC only'}`;
 }
 
-async function searchPlugins() {
-  const result = await attempt(() => api.searchPlugins($('plugin-search').value.trim(), { gameVersion: current()?.minecraft }));
-  const root = $('plugin-results');
-  root.replaceChildren();
-  if (!result || !result.hits.length) { root.append(el('p', { class: 'muted small' }, 'No compatible plugins found.')); return; }
-  for (const plugin of result.hits) {
-    const row = el('div', { class: 'tool-row' });
-    const info = el('div', { class: 'tool-info' }, el('strong', {}, plugin.title), el('span', { class: 'muted small' }, `${plugin.author} · ${formatCount(plugin.downloads)} downloads · ${plugin.description || ''}`));
-    const install = el('button', { class: 'btn btn-primary', type: 'button' }, 'Install');
-    install.onclick = async () => {
-      const installed = await attempt(() => api.installPlugin(state.selectedId, plugin.id));
-      if (installed) toast(`${installed.filename} installed${installed.needsRestart ? '; restart the server to load it' : ''}.`);
-    };
-    row.append(info, install); root.append(row);
-  }
-}
-
 async function loadFriends() {
   if (GAME_GLYPH[current()?.game]) return; // the other games' steps come with the address
   const id = state.selectedId;
   const s = current();
   if (!s) return;
+  Friends.open(id);
   $('check-result').classList.add('hidden');
   $('export-status').textContent = '';
   const needsList = $('join-needs');
@@ -2946,12 +3014,7 @@ async function loadFriends() {
       );
     }
   }
-  const vanilla = s.source && s.source.type === 'vanilla';
-  $('export-card').classList.toggle('hidden', vanilla);
-  $('check-card').classList.toggle('hidden', vanilla);
-  $('export-mrpack').classList.toggle('hidden', !s.source || s.source.type === 'profile');
   $('export-cf').disabled = !s.installed;
-  $('export-mrpack').disabled = !s.installed;
 
   const mp = s.source && s.source.modpack;
   $('join-modpack-hint').classList.toggle('hidden', !mp);
@@ -2979,15 +3042,14 @@ async function checkProfile() {
   ];
   if (result.missing.length) items.push(el('details', {}, el('summary', {}, 'Show missing mods'), el('ul', {}, result.missing.map((m) => el('li', {}, m)))));
   if (result.extra.length) items.push(el('details', {}, el('summary', {}, `${result.extra.length} extra mod(s) in the profile (usually fine)`), el('ul', {}, result.extra.map((m) => el('li', {}, m)))));
-  items.push(el('strong', {}, result.ready ? 'This profile can join the server.' : 'This profile can\'t join yet. Save the pack for CurseForge and import it as a new profile.'));
+  items.push(el('strong', {}, result.ready ? 'This profile can join the server.' : 'This profile can\'t join yet. Save the file above and open it, or import the CurseForge .zip as a new profile.'));
   $('check-result').replaceChildren(...items);
   $('check-result').classList.remove('hidden');
 }
 
-async function exportPack(kind) {
-  const id = state.selectedId;
-  $('export-status').textContent = kind === 'cf' ? 'Building the pack…' : '';
-  const file = await attempt(() => (kind === 'cf' ? api.exportClientPack(id) : api.exportMrpack(id)));
+async function exportPack() {
+  $('export-status').textContent = 'Collecting the mods…';
+  const file = await attempt(() => api.exportClientPack(state.selectedId));
   $('export-status').textContent = file ? `Saved to ${file}` : '';
 }
 
@@ -3072,13 +3134,8 @@ async function loadSettings() {
   $('set-motd').value = props.motd || '';
   $('set-maxplayers').value = props['max-players'] || '';
   $('set-port').value = props['server-port'] || '';
-  $('set-difficulty').value = props.difficulty || 'easy';
   $('set-spawn-protection').value = props['spawn-protection'] || '16';
-  $('set-gamemode').value = props.gamemode || 'survival';
-  $('set-pvp').checked = props.pvp !== 'false';
-  $('set-command-blocks').checked = props['enable-command-block'] === 'true';
-  $('set-force-gamemode').checked = props['force-gamemode'] === 'true';
-  for (const id of ['set-motd', 'set-maxplayers', 'set-port', 'set-difficulty', 'set-spawn-protection', 'set-gamemode', 'set-pvp', 'set-command-blocks', 'set-force-gamemode']) $(id).disabled = !has;
+  for (const id of ['set-motd', 'set-maxplayers', 'set-port', 'set-spawn-protection']) $(id).disabled = !has;
   $('settings-hint').classList.toggle('hidden', has);
   $('settings-saved').textContent = '';
   renderOnlineBox();
@@ -3093,12 +3150,7 @@ async function saveSettings(event) {
       const port = Number($('set-port').value);
       const maxPlayers = Number($('set-maxplayers').value);
       const spawnProtection = Number($('set-spawn-protection').value);
-      const patch = {
-        motd: $('set-motd').value.replace(/[\r\n]/g, ' '), difficulty: $('set-difficulty').value,
-        gamemode: $('set-gamemode').value, pvp: String($('set-pvp').checked),
-        'enable-command-block': String($('set-command-blocks').checked),
-        'force-gamemode': String($('set-force-gamemode').checked),
-      };
+      const patch = { motd: $('set-motd').value.replace(/[\r\n]/g, ' ') };
       if (Number.isInteger(port) && port >= 1024 && port <= 65535) patch['server-port'] = port;
       if (Number.isInteger(maxPlayers) && maxPlayers > 0) patch['max-players'] = maxPlayers;
       if (Number.isInteger(spawnProtection) && spawnProtection >= 0 && spawnProtection <= 1000) patch['spawn-protection'] = spawnProtection;
@@ -3276,8 +3328,7 @@ function wire() {
     if (saved !== undefined) $('file-editor-status').textContent = 'Saved';
   };
   $('check-btn').onclick = checkProfile;
-  $('export-cf').onclick = () => exportPack('cf');
-  $('export-mrpack').onclick = () => exportPack('mrpack');
+  $('export-cf').onclick = exportPack;
   $('settings-form').onsubmit = saveSettings;
   $('software-form').onsubmit = async (e) => {
     e.preventDefault();
@@ -3293,7 +3344,6 @@ function wire() {
     $('software-status').textContent = result ? `Ready to start on ${software} ${minecraft}.` : '';
     if (result) { toast('Server software switched.'); await refreshServers(); await loadTools(); }
   };
-  $('plugin-search-form').onsubmit = (e) => { e.preventDefault(); searchPlugins(); };
   $('pack-update-check').onclick = async () => {
     $('pack-update-check').disabled = true;
     const diff = await attempt(() => api.comparePackUpdate(state.selectedId));
@@ -3420,7 +3470,8 @@ function wire() {
     const s = current();
     if (s) deleteServer(s);
   };
-  $('vanilla-continue').onclick = chooseVanilla;
+  $('vanilla-continue').onclick = () => chooseVanilla();
+  Extras.wire();
   $('host-cancel').onclick = () => $('host-modal').classList.add('hidden');
   $('host-form').onsubmit = async (e) => {
     e.preventDefault();
@@ -3470,7 +3521,7 @@ function wire() {
   api.onAuthChanged((auth) => { state.auth = auth; if (!$('tab-tools').classList.contains('hidden')) loadTools(); });
   api.onInstall((id, event) => {
     const info = state.install[id] || (state.install[id] = { step: 0 });
-    if (event.progress) Object.assign(info, event.progress);
+    if (event.progress) noteInstallProgress(id, event.progress);
     if (event.message) {
       noteInstallMessage(id, event.message);
       info.total = 0; // a new step started; its byte/file count arrives with the next progress event
@@ -3489,6 +3540,7 @@ function wire() {
       renderServer(s);
       if (isRust()) refreshRustTab();
       else if (!$('tab-world').classList.contains('hidden')) loadWorld();
+      else if (!$('tab-controls').classList.contains('hidden')) Controls.reload();
     }
   });
   wireRust();
@@ -3562,6 +3614,7 @@ function wire() {
   api.onTunnel((id, t) => {
     state.tunnels[id] = t;
     if (id === state.selectedId) renderOnlineBox();
+    Friends.refresh(id);
   });
   api.onExport((id, p) => {
     if (id === state.selectedId) $('export-status').textContent = `Building the pack… ${p.done} of ${p.total} files`;
@@ -3656,8 +3709,8 @@ function cancelAppSettings() {
 const TOUR = [
   { title: 'Welcome to EZ Host', text: 'This quick tour shows where everything is. It takes about a minute, and you can skip it any time.' },
   { target: '.game-switch', title: 'Pick a game', text: 'Minecraft, Project Zomboid and Rust each have their own section with their own servers. Switch between them here.' },
-  { target: '#new-server-btn', title: 'Make a server', text: 'Start here. For Minecraft, pick a profile you already play, a Modrinth modpack or plain Minecraft. For Zomboid, pick a world preset and your Workshop mods. For Rust, pick a map size and rules. Everything installs by itself.' },
-  { target: '#server-list', title: 'Your servers', text: 'Every server you make shows up here. Click one to open it. Right-click for quick actions: rename, settings, open its folder, or delete it.' },
+  { target: '#new-server-btn', title: 'Make a server', text: 'Start here. For Minecraft, pick a modpack, a profile you already play, or plain Minecraft. For Zomboid, pick a world preset and your Workshop mods. For Rust, pick a map size and rules. Everything installs by itself.' },
+  { target: '#server-list', title: 'Your servers', text: 'Every server you make shows up here. Click one to open it. Right-click for quick actions, such as rename, settings or delete.' },
   { target: '#status-card', title: 'Start and stop', text: 'The big button starts or stops the server. The bar shows how far startup has got, and this card tells you in plain words if anything goes wrong.', needsServer: true },
   { target: '#share-card', title: 'Let friends join', text: 'Connect playit.gg once and each server gets its own online address. Copy it and send it to your friends; they paste it into Multiplayer, Add Server. For Rust, copy the invite link instead: friends open it and press Join.', needsServer: true },
   { target: '.tabs', title: 'Everything else', text: 'Players: who can join, OP, inventories. Mods: turn mods on or off and see problems. Map or World: see who is where, live. Tools: performance tips and live health. Settings: this server\'s options and icon.', needsServer: true },

@@ -141,4 +141,31 @@ async function installLoader({ serverDir, minecraft, loader, loaderVersion, java
   }
 }
 
-module.exports = { installLoader, forgeInstallerUrl };
+/** NeoForge names its versions after Minecraft's: 21.1.x is for 1.21.1, and 26.3.0.x for 26.3. */
+function neoforgePrefix(minecraft) {
+  const [a, b, c = '0'] = minecraft.split('.');
+  return a === '1' ? `${b}.${c}.` : `${a}.${b}.${c}.`;
+}
+
+const newer = (a, b) => b.localeCompare(a, 'en', { numeric: true });
+/** The newest finished version, or the newest test version when there is no finished one yet. */
+const newest = (versions) => versions.filter((v) => !v.includes('-')).sort(newer)[0] || [...versions].sort(newer)[0] || null;
+
+/** The version of a mod loader to use for a Minecraft version, or null when it has none. */
+async function newestLoader(loader, minecraft) {
+  const none = (err) => {
+    if (/\((400|404)/.test(err.message)) return []; // how Fabric and Quilt say they have nothing for this Minecraft
+    throw err;
+  };
+  if (loader === 'fabric') return newest((await getJson(`https://meta.fabricmc.net/v2/versions/loader/${encodeURIComponent(minecraft)}`).catch(none)).map((v) => v.loader.version));
+  if (loader === 'quilt') return newest((await getJson(`https://meta.quiltmc.org/v3/versions/loader/${encodeURIComponent(minecraft)}`).catch(none)).map((v) => v.loader.version));
+  if (loader === 'forge') {
+    const { promos } = await getJson('https://files.minecraftforge.net/net/minecraftforge/forge/promotions_slim.json');
+    return promos[`${minecraft}-recommended`] || promos[`${minecraft}-latest`] || null;
+  }
+  const list = 'https://maven.neoforged.net/api/maven/versions/releases/net/neoforged';
+  if (minecraft === '1.20.1') return newest((await getJson(`${list}/forge`)).versions.filter((v) => v.startsWith('1.20.1-')).map((v) => v.slice(7)));
+  return newest((await getJson(`${list}/neoforge`)).versions.filter((v) => v.startsWith(neoforgePrefix(minecraft))));
+}
+
+module.exports = { installLoader, forgeInstallerUrl, newestLoader, neoforgePrefix, newest };

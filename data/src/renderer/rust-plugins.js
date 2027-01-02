@@ -107,7 +107,7 @@ const RustPluginsView = (() => {
     $('plug-count').textContent = plugins.length ? String(plugins.length) : '';
     $('plug-updates').classList.toggle('hidden', !plugins.some((p) => p.fromCatalog) || !canEdit());
     fill($('plug-list'),
-      plugins.length ? null : el('li', { class: 'plug-empty' }, 'Nothing yet. Pick something below: Backpacks and Homes are good first ones.'),
+      plugins.length ? null : el('li', { class: 'plug-empty' }, 'Nothing yet. The button below installs a good first set.'),
       plugins.map(pluginRow));
   }
 
@@ -304,13 +304,44 @@ const RustPluginsView = (() => {
         : el('button', { class: 'btn', type: 'button', disabled: Boolean(busy), onclick: () => install(p) }, busy || 'Install'));
   }
 
+  /** One button for the plugins that suit a first time together. */
+  function firstSet(picks) {
+    const left = picks.filter((p) => p.first && !p.installed);
+    if (!left.length) return null;
+    const busy = v.busy.get('first set');
+    return el('div', { class: 'plug-first' },
+      el('div', { class: 'grow' },
+        el('div', { class: 'plug-title' }, 'First time here? Start with these'),
+        el('p', { class: 'muted small' }, `${left.map((p) => p.title).join(', ')}. Tested together: the boring parts go faster, and there are bases to raid and jobs to do. Your friends install nothing.`)),
+      el('button', { class: 'btn btn-primary', type: 'button', disabled: Boolean(busy), onclick: () => installFirst(left) }, busy || `Install ${left.length === 1 ? 'it' : `all ${left.length}`}`));
+  }
+
+  async function installFirst(list) {
+    const id = v.id;
+    const wrong = [];
+    try {
+      for (const [i, p] of list.entries()) {
+        v.busy.set('first set', `${i + 1} of ${list.length}: ${p.title}…`);
+        renderAdd();
+        const result = await api.installRustPlugin(id, { name: p.name }).catch((err) => ({ error: err.message }));
+        if (result.error) wrong.push(`${p.title} (${String(result.error).replace(/^Error invoking remote method '[^']*': (Error: )?/, '')})`);
+        if (v.id !== id) return;
+      }
+    } finally {
+      v.busy.delete('first set');
+    }
+    await reload();
+    if (wrong.length) toast(`Installed, but not these: ${wrong.join('; ')}`, true);
+    else toast(current() && current().status === 'running' ? 'All installed and running' : 'All installed. They start with the server.');
+  }
+
   function renderAdd() {
     if (!v.list || !v.list.status.enabled) return;
     const box = $('plug-results');
     $('plug-picks').classList.toggle('hidden', !v.found);
     if (!v.found) {
       const picks = v.picks || [];
-      fill(box, [...new Set(picks.map((p) => p.group))].map((group) => [
+      fill(box, firstSet(picks), [...new Set(picks.map((p) => p.group))].map((group) => [
         el('h4', { class: 'plug-group' }, group),
         el('div', { class: 'plug-cards' }, picks.filter((p) => p.group === group).map((p) => addCard(p, { sub: p.why, tags: [p.use, p.heavy ? 'Big' : null] }))),
       ]).flat());

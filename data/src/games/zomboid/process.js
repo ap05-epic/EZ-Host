@@ -17,6 +17,19 @@ const STAGES = [
 
 const FATAL = [/Exception in thread "main"/, /OutOfMemoryError/, /Could not create the Java Virtual Machine/, /address already in use|Port.*in use|failed to bind/i];
 
+const WINDOWS = process.platform === 'win32';
+
+/** What the game's own start-server.sh sets up on Linux, so it finds its libraries. */
+function serverEnv(installDir) {
+  if (WINDOWS) return process.env;
+  const lib = (...parts) => path.join(installDir, ...parts);
+  return {
+    ...process.env,
+    LD_LIBRARY_PATH: [lib('linux64'), installDir, lib('jre64', 'lib'), process.env.LD_LIBRARY_PATH].filter(Boolean).join(':'),
+    LD_PRELOAD: [process.env.LD_PRELOAD, lib('jre64', 'lib', 'libjsig.so')].filter(Boolean).join(':'),
+  };
+}
+
 class ZomboidProcess extends EventEmitter {
   constructor({ installDir, cacheDir, serverName, memoryMb = 6144, adminPassword, lastStartMs = 0 }) {
     super();
@@ -44,9 +57,9 @@ class ZomboidProcess extends EventEmitter {
       `-Xms${Math.min(2048, this.memoryMb)}m`,
       `-Xmx${this.memoryMb}m`,
       `-Ddeployment.user.cachedir=${this.cacheDir}`,
-      '-Djava.library.path=natives/',
+      `-Djava.library.path=${WINDOWS ? 'natives/' : 'linux64/'}`,
       '-cp',
-      'java/;java/projectzomboid.jar',
+      ['java/', 'java/projectzomboid.jar'].join(path.delimiter),
       'zombie.network.GameServer',
       '-statistic',
       '0',
@@ -152,7 +165,7 @@ class ZomboidProcess extends EventEmitter {
 
   start() {
     if (this.child) throw new Error('Server is already running');
-    const java = path.join(this.installDir, 'jre64', 'bin', 'java.exe');
+    const java = path.join(this.installDir, 'jre64', 'bin', WINDOWS ? 'java.exe' : 'java');
     const args = this.buildArgs();
     this.pushLine(`> java ${args.map((a) => (a === this.adminPassword ? '********' : a)).join(' ')}`, 'system');
     this.crashed = false;
@@ -164,7 +177,7 @@ class ZomboidProcess extends EventEmitter {
     this.setStatus('starting');
     this.progressTimer = setInterval(() => this.emitProgress(), 2000);
 
-    const child = spawn(java, args, { cwd: this.installDir, windowsHide: true });
+    const child = spawn(java, args, { cwd: this.installDir, windowsHide: true, env: serverEnv(this.installDir) });
     this.child = child;
     let finalized = false;
     const finish = (code) => {

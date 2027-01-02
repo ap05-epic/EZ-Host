@@ -6,8 +6,8 @@
 // UPnP in short: shout on the local network (SSDP), the router answers with the
 // address of an XML description, and that names a page that takes SOAP requests.
 const dgram = require('dgram');
-const os = require('os');
 const { execFile } = require('child_process');
+const { lanAddresses, findOutgoingAddress, isPrivate, isIPv4 } = require('../../engine/network');
 
 const SSDP = { address: '239.255.255.250', port: 1900 };
 const SEARCH = [
@@ -16,33 +16,13 @@ const SEARCH = [
   'urn:schemas-upnp-org:service:WANIPConnection:1',
   'urn:schemas-upnp-org:service:WANPPPConnection:1',
 ];
-const VIRTUAL = /vEthernet|WSL|VirtualBox|VMware|Hyper-V|Loopback|Tailscale|ZeroTier|docker|br-|veth/i;
 const LEASE_SECONDS = 2 * 60 * 60;
 const TIMEOUT_MS = 5000;
 
-const octets = (ip) => String(ip || '').split('.').map(Number);
-const isIPv4 = (ip) => /^\d{1,3}(\.\d{1,3}){3}$/.test(ip || '') && octets(ip).every((n) => n <= 255);
-
-/** Home and office network addresses, which only work inside that network. */
-function isPrivate(ip) {
-  const [a, b] = octets(ip);
-  return a === 10 || a === 127 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 169 && b === 254);
-}
-
 /** 100.64.0.0/10: the address an internet provider hands out when customers share one public address. */
 function isShared(ip) {
-  const [a, b] = octets(ip);
+  const [a, b] = String(ip || '').split('.').map(Number);
   return a === 100 && b >= 64 && b <= 127;
-}
-
-/** This PC's addresses on real network adapters: [{ adapter, address }]. */
-function lanAddresses() {
-  const out = [];
-  for (const [adapter, addresses] of Object.entries(os.networkInterfaces())) {
-    if (VIRTUAL.test(adapter)) continue;
-    for (const a of addresses || []) if (a.family === 'IPv4' && !a.internal) out.push({ adapter, address: a.address });
-  }
-  return out;
 }
 
 const tag = (xml, name) => {
@@ -210,4 +190,4 @@ function gatewayAddress() {
   }));
 }
 
-module.exports = { Router, findRouter, search, publicAddress, gatewayAddress, lanAddresses, isPrivate, isShared, isIPv4 };
+module.exports = { Router, findRouter, search, publicAddress, gatewayAddress, findOutgoingAddress, lanAddresses, isPrivate, isShared, isIPv4 };

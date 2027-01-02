@@ -2,7 +2,7 @@
 // server can tell which mods depend on which, and what Java they need.
 const fs = require('fs');
 const path = require('path');
-const AdmZip = require('adm-zip');
+const { openJar } = require('./jar');
 
 function parseJsonLoose(text) {
   try {
@@ -87,19 +87,43 @@ function fromModsToml(text) {
   return { ids, depends, javaMin: 0, name, version, description, environment: '*' };
 }
 
-/** { ids, depends, javaMin, name, version, description, environment } for a mod jar, or null if it has no metadata we understand. */
-function readModInfo(jarPath) {
-  let zip;
+/** A Paper plugin's plugin.yml: only the plain top-level values are needed. Some write it as JSON, which is YAML too. */
+function fromPluginYml(text) {
+  if (text.trimStart().startsWith('{')) {
+    const json = parseJsonLoose(text);
+    return { ids: [json.name].filter(Boolean), depends: Array.isArray(json.depend) ? json.depend : [], javaMin: 0, name: json.name || null, version: json.version ? String(json.version) : null, description: json.description || null, environment: '*' };
+  }
+  const value = (key) => {
+    const m = text.match(new RegExp(`^${key}:[ \\t]*(.+)$`, 'm'));
+    return m ? m[1].trim().replace(/^(['"])(.*)\1$/, '$2') : null;
+  };
+  const inline = text.match(/^depend:[ \t]*\[([^\]]*)\]/m);
+  const listed = text.match(/^depend:[ \t]*\r?\n((?:[ \t]*-[ \t]*.+\r?\n?)+)/m);
+  const depends = (inline ? inline[1].split(',') : listed ? listed[1].split(/\r?\n/).map((l) => l.replace(/^[ \t]*-/, '')) : [])
+    .map((d) => d.trim().replace(/^['"]|['"]$/g, '')).filter(Boolean);
+  const name = value('name');
+  return { ids: name ? [name] : [], depends, javaMin: 0, name, version: value('version'), description: value('description'), environment: '*' };
+}
+
+/** What a plugin jar says about itself, or null. */
+function readPluginInfo(jarPath) {
   try {
-    zip = new AdmZip(jarPath);
+    const jar = openJar(jarPath);
+    const data = jar.read('plugin.yml') || jar.read('paper-plugin.yml');
+    return data ? fromPluginYml(data.toString('utf8')) : null;
   } catch {
     return null;
   }
-  const text = (name) => {
-    const entry = zip.getEntry(name);
-    return entry ? entry.getData().toString('utf8') : null;
-  };
+}
+
+/** { ids, depends, javaMin, name, version, description, environment } for a mod jar, or null if it has no metadata we understand. */
+function readModInfo(jarPath) {
   try {
+    const jar = openJar(jarPath);
+    const text = (name) => {
+      const data = jar.read(name);
+      return data ? data.toString('utf8') : null;
+    };
     const fabric = text('fabric.mod.json');
     if (fabric) return fromFabric(parseJsonLoose(fabric));
     const quilt = text('quilt.mod.json');
@@ -154,4 +178,35 @@ function pruneClientOnlyMods(modsDir, clientOnly) {
   return { removed: [...remove], kept: keptForDeps, javaMin };
 }
 
-module.exports = { readModInfo, pruneClientOnlyMods };
+/** Mod ids in a jar, with those of the jars packed inside it. */
+function idsInside(jar, depth = 0) {
+  const ids = [];
+  const text = (name) => jar.read(name).toString('utf8');
+  for (const name of jar.names) {
+    try {
+      if (name === 'fabric.mod.json') ids.push(...fromFabric(parseJsonLoose(text(name))).ids);
+      else if (name === 'quilt.mod.json') ids.push(...fromQuilt(parseJsonLoose(text(name))).ids);
+      else if (/^META-INF\/(neoforge\.)?mods\.toml$/.test(name)) ids.push(...fromModsToml(text(name)).ids);
+      else if (depth < 3 && /^META-INF\/.+\.jar$/i.test(name)) ids.push(...idsInside(openJar(jar.read(name)), depth + 1));
+    } catch {
+      // A jar we cannot read provides nothing we know of.
+    }
+  }
+  return ids;
+}
+
+/** Mod ids that the mods in a folder need and that are not there. */
+function missingRequirements(modsDir) {
+  const jars = fs.existsSync(modsDir) ? fs.readdirSync(modsDir).filter((f) => f.toLowerCase().endsWith('.jar')) : [];
+  const needed = new Set(jars.flatMap((f) => (readModInfo(path.join(modsDir, f)) || { depends: [] }).depends));
+  for (const f of needed.size ? jars : []) {
+    try {
+      for (const id of idsInside(openJar(path.join(modsDir, f)))) needed.delete(id);
+    } catch {
+      // Not a readable jar.
+    }
+  }
+  return [...needed];
+}
+
+module.exports = { readModInfo, readPluginInfo, fromPluginYml, pruneClientOnlyMods, missingRequirements };

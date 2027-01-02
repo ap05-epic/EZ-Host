@@ -30,6 +30,7 @@
     <ul id="server-list" class="server-list"></ul>
     <div class="sidebar-foot">
       <div id="playit-pill" class="playit-pill"></div>
+      <button id="remote-btn" class="btn btn-ghost btn-block app-settings-btn" type="button" data-desktop-only>⇄ Another computer</button>
       <button id="app-settings-btn" class="btn btn-ghost btn-block app-settings-btn" type="button">⚙ App settings</button>
     </div>
   </aside>
@@ -41,7 +42,7 @@
       <div class="empty">
         <img class="empty-icon" src="icon.svg" alt="" />
         <h1 id="empty-title">Host a modded Minecraft server</h1>
-        <p id="empty-text">Pick a modpack or one of your CurseForge profiles. EZ Host installs everything it needs, runs the server on this PC, and gives you an address your friends can join from anywhere.</p>
+        <p id="empty-text">Pick a modpack or one of your CurseForge profiles. EZ Host installs everything it needs, runs the server, and gives you an address your friends can join from anywhere.</p>
         <button class="btn btn-primary btn-lg" data-action="new-server">Create your first server</button>
       </div>
     </section>
@@ -59,10 +60,10 @@
         </section>
         <section class="card">
           <h3><span class="step-dot active">2</span> Mods from the Steam Workshop</h3>
-          <p class="muted small">Collections you made or favourited on Steam show up here. Pick one and all of its mods are downloaded and turned on.</p>
+          <p class="muted small">Pick a set and all of its mods are downloaded and turned on. Your friends get them by themselves when they join. Collections you made or favourited on Steam show up here too.</p>
           <div id="zbnew-collections" class="pack-grid"></div>
           <div class="search">
-            <input id="zbnew-link" type="text" placeholder="Or paste a collection link, e.g. https://steamcommunity.com/sharedfiles/filedetails/?id=..." autocomplete="off" />
+            <input id="zbnew-link" type="text" placeholder="Or paste a Steam link to a collection or a mod, e.g. https://steamcommunity.com/sharedfiles/filedetails/?id=..." autocomplete="off" />
             <button id="zbnew-link-btn" class="btn" type="button">Use this link</button>
           </div>
           <div id="zbnew-notes" class="muted small"></div>
@@ -123,7 +124,7 @@
     <section id="view-rustnew" class="view hidden">
       <header class="page-head">
         <h1>New Rust server</h1>
-        <p class="muted">Your own private island for you and your friends, running on this PC. The first one downloads the server from Steam (about 5 GB).</p>
+        <p class="muted">Your own private island for you and your friends. The first one downloads the server from Steam (about 5 GB).</p>
       </header>
       <form id="rustnew-form" class="zbnew">
         <section class="card form">
@@ -160,7 +161,7 @@
             <label class="checkbox"><input id="rustnew-friends" type="checkbox" checked /> Friends only: nobody gets in without your invite link or your yes</label>
             <label class="checkbox"><input id="rustnew-port" type="checkbox" checked /> Open the port on my router automatically</label>
           </div>
-          <p class="muted small">Friends connect straight to this PC, so your router has to let them in. Many home routers do this automatically; if yours does not, the app shows what to type.</p>
+          <p class="muted small">Friends connect straight to your home, so your router has to let them in. Many home routers do this automatically; if yours does not, the app shows what to type.</p>
         </section>
         <ul id="rustnew-required" class="required-list"></ul>
         <div class="row"><button id="rustnew-create" class="btn btn-primary btn-lg" type="submit">Create server</button></div>
@@ -176,7 +177,7 @@
       </header>
 
       <div class="source-tabs" role="tablist">
-        <button class="source-tab" data-source="profiles" role="tab">
+        <button class="source-tab" data-source="profiles" role="tab" data-desktop-only>
           <span class="source-title">A profile I play</span>
           <span class="source-sub">CurseForge, Modrinth App or Prism. Your game will match the server.</span>
         </button>
@@ -192,6 +193,10 @@
           <span class="source-title">Plain Minecraft</span>
           <span class="source-sub">No mods. Friends join with the normal game.</span>
         </button>
+        <button class="source-tab" data-source="paper" role="tab">
+          <span class="source-title">Minecraft with plugins</span>
+          <span class="source-sub">Homes, graves, skills. Friends still join with the normal game.</span>
+        </button>
       </div>
 
       <div id="source-profiles" class="source-panel hidden">
@@ -204,6 +209,7 @@
           <input id="search-input" type="search" placeholder="Search modpacks, e.g. Cobblemon, Create, Better MC" autocomplete="off" />
           <button class="btn btn-primary" type="submit">Search</button>
         </form>
+        <div id="pack-picks"></div>
         <div id="search-status" class="muted small"></div>
         <div id="search-results" class="pack-grid"></div>
       </div>
@@ -213,6 +219,12 @@
           <p>A normal Minecraft server with no mods. Anyone with the same Minecraft version can join.</p>
           <button id="vanilla-continue" class="btn btn-primary">Continue</button>
         </div>
+      </div>
+
+      <div id="source-paper" class="source-panel hidden">
+        <p class="muted">The server runs Paper: the same Minecraft, only faster and with plugins. The ticked ones suit a first time together. You can change them later.</p>
+        <div id="paper-picks"></div>
+        <div class="row end"><button id="paper-continue" class="btn btn-primary" type="button">Continue</button></div>
       </div>
 
       <div id="source-file" class="source-panel hidden">
@@ -249,7 +261,7 @@
           <input id="server-name" type="text" maxlength="64" required placeholder="Give your server a name" />
         </label>
         <label>Memory for the server: <strong id="ram-label"></strong>
-          <input id="server-ram" type="range" min="2048" step="512" />
+          <input id="server-ram" type="range" min="1024" step="512" />
           <span class="muted small" id="ram-hint"></span>
         </label>
         <ul id="create-required" class="required-list"></ul>
@@ -295,13 +307,14 @@
         <h2>Share with friends</h2>
         <div id="online-box" class="online-box"></div>
         <details class="lan">
-          <summary>Other addresses (this PC, your home network)</summary>
+          <summary>Addresses at home</summary>
           <div id="lan-addresses" class="addresses"></div>
         </details>
       </div>
 
       <nav class="tabs">
         <button class="tab" data-tab="friends">Friends' setup</button>
+        <button class="tab mc-only" data-tab="controls">Controls</button>
         <button class="tab" data-tab="players">Players</button>
         <button class="tab" data-tab="mods">Mods</button>
         <button class="tab" data-tab="world">World</button>
@@ -327,47 +340,36 @@
           <h3>How friends join</h3>
           <div id="rust-join"></div>
         </div>
-        <div class="card">
-          <h3>What your friends' Minecraft needs</h3>
-          <p class="muted">Their game must match the server exactly. Otherwise Minecraft says "Connection Lost" or "missing mods".</p>
+        <div id="friends-file" class="card"></div>
+        <div id="friends-extras" class="card hidden"></div>
+        <div id="friends-plain" class="card hidden"></div>
+
+        <details class="card fold">
+          <summary>CurseForge, and checking a profile</summary>
           <ul id="join-needs" class="needs"></ul>
           <div id="join-modpack-hint" class="muted small hidden"></div>
-        </div>
-
-        <div id="export-card" class="card">
-          <h3>Give your friends the same mods</h3>
-          <div class="row wrap">
-            <button id="export-cf" class="btn btn-primary">Save pack for CurseForge (.zip)</button>
-            <button id="export-mrpack" class="btn">Save for Modrinth App / Prism (.mrpack)</button>
+          <div id="export-card">
+            <h4>For a friend who uses the CurseForge app</h4>
+            <p class="muted small">The same as a .zip, with every mod inside. In CurseForge they click <strong>Create Custom Profile</strong>, then <strong>Import</strong>, and pick it.</p>
+            <div class="row wrap"><button id="export-cf" class="btn" type="button">Save the .zip for CurseForge</button><span id="export-status" class="muted small"></span></div>
           </div>
-          <div id="export-status" class="muted small"></div>
-          <ol class="steps-list">
-            <li>Send the .zip to your friend.</li>
-            <li>In the CurseForge app they open Minecraft, click <strong>Create Custom Profile</strong>, then <strong>Import</strong>, and pick the .zip.</li>
-            <li>They play from that new profile.</li>
-          </ol>
-        </div>
-
-        <div class="card">
-          <h3>Joining in Minecraft</h3>
-          <ol class="steps-list">
-            <li>Wait until the server says <strong>Running</strong>.</li>
-            <li>Open Minecraft from the matching profile.</li>
-            <li>Click <strong>Multiplayer</strong>, then <strong>Add Server</strong>.</li>
-            <li>Paste the address from <strong>Share with friends</strong> into <strong>Server Address</strong>, then click <strong>Done</strong>.</li>
-            <li>Double-click the server to join.</li>
-          </ol>
-        </div>
-
-        <div id="check-card" class="card">
-          <h3>Check a profile on this PC</h3>
-          <p class="muted small">See whether one of your CurseForge, Modrinth App or Prism profiles can join this server.</p>
-          <div class="check">
-            <select id="check-profile"></select>
-            <button id="check-btn" class="btn">Check</button>
+          <div id="check-card" data-desktop-only>
+            <h4>Check a profile on this PC</h4>
+            <p class="muted small">See whether one of your CurseForge, Modrinth App or Prism profiles can join this server.</p>
+            <div class="check">
+              <select id="check-profile"></select>
+              <button id="check-btn" class="btn" type="button">Check</button>
+            </div>
+            <div id="check-result" class="check-result hidden"></div>
           </div>
-          <div id="check-result" class="check-result hidden"></div>
-        </div>
+        </details>
+      </div>
+
+      <div id="tab-controls" class="tab-panel hidden">
+        <div id="controls-now" class="card"></div>
+        <div id="controls-play" class="card"></div>
+        <div id="controls-rules" class="card"></div>
+        <div id="controls-later" class="card"></div>
       </div>
 
       <div id="tab-players" class="tab-panel hidden">
@@ -422,20 +424,21 @@
           <div class="map-head"><h3>Add a Workshop collection</h3><span class="spacer"></span><button id="zb-coll-refresh" class="btn btn-ghost" type="button">Look again</button></div>
           <p class="muted small">Collections you made or favourited on Steam. Adding one downloads its mods and turns them on; mods already on stay on.</p>
           <div id="zb-collections" class="pack-grid"></div>
+          <div id="zb-good" class="hidden"><h4 class="plug-group">Good collections</h4><div id="zb-good-list" class="pack-grid"></div></div>
           <div class="search">
-            <input id="zb-coll-link" type="text" placeholder="Or paste a collection link" autocomplete="off" />
+            <input id="zb-coll-link" type="text" placeholder="Or paste a Steam link to a collection or a mod" autocomplete="off" />
             <button id="zb-coll-link-btn" class="btn" type="button">Add from link</button>
           </div>
           <div id="zb-coll-notes" class="muted small"></div>
         </div>
         <div class="card">
           <div class="map-head">
-            <h3>Mods on this server</h3>
+            <h3 id="mods-title">Mods on this server</h3>
             <span id="mods-count" class="muted small"></span>
             <span class="spacer"></span>
             <input id="mods-search" type="search" placeholder="Search mods" autocomplete="off" />
             <select id="mods-filter">
-              <option value="all">All mods</option>
+              <option value="all">All</option>
               <option value="on">Turned on</option>
               <option value="off">Turned off</option>
               <option value="client">Client-only</option>
@@ -443,6 +446,12 @@
           </div>
           <p id="mods-running-note" class="muted small hidden">Stop the server to turn mods on or off.</p>
           <ul id="mods-list" class="mod-list"></ul>
+        </div>
+        <div id="extras-card" class="card hidden">
+          <div class="map-head"><h3 id="extras-title">Add plugins</h3><span class="spacer"></span>
+            <button id="extras-back" class="btn btn-ghost hidden" type="button">Back to the best picks</button></div>
+          <form id="extras-search-form" class="search"><input id="extras-search" type="search" placeholder="Search all plugins on Modrinth, e.g. homes, claims, shops" autocomplete="off" /><button class="btn" type="submit">Search</button></form>
+          <div id="extras-body"></div>
         </div>
       </div>
 
@@ -660,10 +669,9 @@
           <section id="metrics-card" class="card"><div class="row"><h3>Live health</h3><span class="spacer"></span><span id="metrics-updated" class="muted small"></span></div><div id="metrics-grid" class="metric-grid"></div><label class="small">Warn above (GB) <input id="disk-warning-limit" type="number" min="1" max="1000" value="20" /></label> <button id="disk-warning-save" class="btn">Save limit</button><p id="metrics-note" class="muted small"></p></section>
           <section id="software-card" class="card"><h3>Server software and version</h3><p class="muted small">Switching creates a restore point first. Existing worlds are kept; mods may need to match the new loader and Minecraft version.</p><form id="software-form" class="form"><div class="grid-2"><label>Software<select id="software-type"><option value="vanilla">Vanilla</option><option value="paper">Paper (plugins)</option><option value="fabric">Fabric</option><option value="forge">Forge</option><option value="neoforge">NeoForge</option><option value="quilt">Quilt</option></select></label><label>Minecraft version<select id="software-version"></select></label></div><button class="btn btn-primary" type="submit">Switch software</button><span id="software-status" class="muted small"></span></form></section>
           <section id="pack-update-card" class="card"><h3>Modpack version changes</h3><p class="muted small">Review added, removed, and changed pack files before applying an update. A backup is created first.</p><button id="pack-update-check" class="btn">Check for modpack updates</button><div id="pack-update-diff" class="muted small"></div><button id="pack-update-apply" class="btn btn-primary hidden">Back up and update</button></section>
-          <section id="plugin-card" class="card"><h3>Plugin catalog</h3><p class="muted small">Search compatible Paper plugins from Modrinth. Installed plugins need a server restart before they load.</p><form id="plugin-search-form" class="row"><input id="plugin-search" type="search" placeholder="Search plugins" /><button class="btn" type="submit">Search</button></form><div id="plugin-results" class="tool-list"></div></section>
           <section id="bedrock-card" class="card"><h3>Bedrock cross-play setup</h3><p class="muted small">Geyser and Floodgate let Bedrock Edition players join a Paper server. Install both plugins, then forward UDP port 19132 and follow Geyser's generated config.</p><div class="row wrap"><button id="bedrock-install" class="btn">Install Geyser + Floodgate</button><a href="https://geysermc.org/wiki/geyser/setup/" target="_blank" rel="noreferrer">Setup guide</a></div><div id="bedrock-status" class="muted small"></div></section>
-          <section id="tool-share-card" class="card"><h3>Share server status and join steps</h3><p class="muted small">Run an optional live page that refreshes every 10 seconds on your PC or LAN. Remote friends need a router port-forward for port 27892. You can also export a themed HTML snapshot or copy join details.</p><label><input id="status-lan" type="checkbox" /> Let devices on my LAN view the live status page</label><div class="row wrap"><button id="live-status-start" class="btn">Start live page</button><button id="live-status-stop" class="btn btn-danger hidden">Stop live page</button><button id="live-status-open" class="btn hidden">Open live page</button><button id="live-status-copy" class="btn hidden">Copy live page address</button></div><div id="live-status-details" class="muted small"></div><div class="row wrap"><button id="share-status-page" class="btn btn-primary">Export status page</button><button id="copy-join-info" class="btn">Copy join instructions</button></div></section>
-          <section id="notification-card" class="card"><h3>Notifications</h3><p class="muted small">Windows notifications for server state and attention events.</p><div class="check-grid"><label><input id="notify-start" type="checkbox" checked /> Started</label><label><input id="notify-stop" type="checkbox" checked /> Stopped</label><label><input id="notify-crash" type="checkbox" checked /> Crashed</label><label><input id="notify-attention" type="checkbox" checked /> Needs attention</label></div><button id="notify-save" class="btn">Save notifications</button></section>
+          <section id="tool-share-card" class="card"><h3>Share server status and join steps</h3><p class="muted small"><span data-desktop-only>Run an optional live page that refreshes every 10 seconds on your PC or LAN. Remote friends need a router port-forward for port 27892. </span>Export a themed HTML snapshot or copy join details.</p><div data-desktop-only><label><input id="status-lan" type="checkbox" /> Let devices on my LAN view the live status page</label><div class="row wrap"><button id="live-status-start" class="btn">Start live page</button><button id="live-status-stop" class="btn btn-danger hidden">Stop live page</button><button id="live-status-open" class="btn hidden">Open live page</button><button id="live-status-copy" class="btn hidden">Copy live page address</button></div><div id="live-status-details" class="muted small"></div></div><div class="row wrap"><button id="share-status-page" class="btn btn-primary">Export status page</button><button id="copy-join-info" class="btn">Copy join instructions</button></div></section>
+          <section id="notification-card" class="card"><h3>Notifications</h3><p class="muted small">Notifications for server state and attention events.</p><div class="check-grid"><label><input id="notify-start" type="checkbox" checked /> Started</label><label><input id="notify-stop" type="checkbox" checked /> Stopped</label><label><input id="notify-crash" type="checkbox" checked /> Crashed</label><label><input id="notify-attention" type="checkbox" checked /> Needs attention</label></div><button id="notify-save" class="btn">Save notifications</button></section>
           <section id="command-card" class="card"><h3>Reusable command buttons</h3><p class="muted small">Save safe, commonly used server commands for one-click use while the server is online.</p><form id="quick-command-form" class="grid-2"><label>Button name<input id="quick-command-name" type="text" maxlength="32" placeholder="Save world" required /></label><label>Command<input id="quick-command-text" type="text" maxlength="256" placeholder="save-all" required /></label><button class="btn btn-primary" type="submit">Add command button</button></form><div id="quick-command-list" class="tool-list"></div></section>
           <section id="zb-actions-card" class="card zb-only">
             <h3>World actions</h3>
@@ -672,14 +680,14 @@
             <div class="row wrap" id="zb-action-buttons"></div>
           </section>
           <section id="activity-card" class="card"><h3>Activity log</h3><p class="muted small">Recent setting, file, backup, and server changes, including who made them.</p><div id="activity-list" class="activity-list"></div></section>
-          <section id="sftp-card" class="card">
+          <section id="sftp-card" class="card" data-desktop-only>
             <h3>SFTP access</h3>
             <p class="muted small">Start a temporary SFTP service restricted to this server folder. It stops when you stop it or close the app. LAN access is optional; Internet access still requires a router/firewall rule.</p>
             <div class="row wrap"><label>Port <input id="sftp-port" type="number" min="1024" max="65535" value="2222" /></label><label><input id="sftp-lan" type="checkbox" /> Allow connections from devices on my LAN</label></div>
             <div class="row wrap"><button id="sftp-start" class="btn btn-primary">Start SFTP</button><button id="sftp-stop" class="btn btn-danger hidden">Stop SFTP</button><button id="sftp-copy" class="btn hidden">Copy connection details</button></div>
             <div id="sftp-details" class="muted small"></div>
           </section>
-          <section id="cohost-card" class="card"><div class="row"><h3>Co-host access</h3><span class="spacer"></span><span id="auth-current" class="muted small"></span><button id="cohost-logout" class="btn btn-ghost hidden">Sign out</button></div><div id="cohost-owner-tools"><form id="cohost-create-form" class="form"><div class="grid-2"><label>Username<input id="cohost-new-name" minlength="3" maxlength="24" required /></label><label>Co-host password<input id="cohost-new-password" type="password" minlength="10" required /></label></div><div class="check-grid"><label><input class="cohost-permission" type="checkbox" value="server" checked /> Server overview</label><label><input class="cohost-permission" type="checkbox" value="console" /> Console and commands</label><label><input class="cohost-permission" type="checkbox" value="players" /> Player controls</label><label><input class="cohost-permission" type="checkbox" value="files" /> File manager</label><label><input class="cohost-permission" type="checkbox" value="backups" /> Backups and tasks</label><label><input class="cohost-permission" type="checkbox" value="settings" /> Settings and software</label><label><input class="cohost-permission" type="checkbox" value="tools" /> Admin tools</label><label><input id="cohost-two-factor" type="checkbox" /> Require authenticator code</label></div><button class="btn btn-primary" type="submit">Create co-host account</button></form><div id="cohost-secret" class="hidden"></div><div id="cohost-list" class="tool-list"></div><hr /><h4>Sign in as a co-host on this computer</h4><form id="cohost-login-form" class="form"><div class="grid-2"><label>Username<input id="cohost-login-name" required /></label><label>Password<input id="cohost-login-password" type="password" required /></label><label>Authenticator code (if enabled)<input id="cohost-login-code" inputmode="numeric" autocomplete="one-time-code" /></label></div><button class="btn" type="submit">Sign in</button></form></div></section>
+          <section id="cohost-card" class="card"><div class="row"><h3>Co-host access</h3><span class="spacer"></span><span id="auth-current" class="muted small"></span><button id="cohost-logout" class="btn btn-ghost hidden">Sign out</button></div><div id="cohost-owner-tools"><form id="cohost-create-form" class="form"><div class="grid-2"><label>Username<input id="cohost-new-name" minlength="3" maxlength="24" required /></label><label>Co-host password<input id="cohost-new-password" type="password" minlength="10" required /></label></div><div class="check-grid"><label><input class="cohost-permission" type="checkbox" value="server" checked /> Server overview</label><label><input class="cohost-permission" type="checkbox" value="console" /> Console and commands</label><label><input class="cohost-permission" type="checkbox" value="players" /> Player controls</label><label><input class="cohost-permission" type="checkbox" value="files" /> File manager</label><label><input class="cohost-permission" type="checkbox" value="backups" /> Backups and tasks</label><label><input class="cohost-permission" type="checkbox" value="settings" /> Settings and software</label><label><input class="cohost-permission" type="checkbox" value="tools" /> Admin tools</label><label><input id="cohost-two-factor" type="checkbox" /> Require authenticator code</label></div><button class="btn btn-primary" type="submit">Create co-host account</button></form><div id="cohost-secret" class="hidden"></div><div id="cohost-list" class="tool-list"></div><div data-desktop-only><hr /><h4>Sign in as a co-host on this computer</h4><form id="cohost-login-form" class="form"><div class="grid-2"><label>Username<input id="cohost-login-name" required /></label><label>Password<input id="cohost-login-password" type="password" required /></label><label>Authenticator code (if enabled)<input id="cohost-login-code" inputmode="numeric" autocomplete="one-time-code" /></label></div><button class="btn" type="submit">Sign in</button></form></div></div></section>
         </div>
       </div>
 
@@ -729,6 +737,8 @@
           <div class="stack">
             <label class="checkbox"><input id="rust-openport" type="checkbox" /> Open the port on my router automatically</label>
             <label class="checkbox"><input id="rust-listed" type="checkbox" /> List in Rust's public server browser</label>
+            <label class="checkbox"><input id="rust-phone" type="checkbox" /> Rust+ phone app</label>
+            <p id="rust-phone-help" class="muted small"></p>
           </div>
           <div class="row"><button class="btn btn-primary" type="submit">Save</button><span id="rust-saved" class="muted small"></span></div>
         </form>
@@ -741,7 +751,7 @@
         <div id="zb-rules-card" class="card zb-only">
           <div class="map-head"><h3>World rules</h3><span class="spacer"></span><input id="zb-rules-search" type="search" placeholder="Search rules, e.g. loot, speed" autocomplete="off" /></div>
           <p id="zb-rules-note" class="muted small">Zombies, loot, day length, the start date and everything else about the world. Most rules apply on the next start; a few (like the start date) only matter for a new world.</p>
-          <div class="row wrap"><span class="muted small">Start from a preset:</span><select id="zb-rules-preset" style="width:auto"></select><button id="zb-rules-preset-apply" class="btn" type="button">Apply preset</button></div>
+          <div class="row wrap"><span class="muted small">Start from a preset:</span><select id="zb-rules-preset" class="fit"></select><button id="zb-rules-preset-apply" class="btn" type="button">Apply preset</button></div>
           <div id="zb-rules"></div>
           <div class="row"><button id="zb-rules-save" class="btn btn-primary" type="button">Save world rules</button><button id="zb-rules-reset" class="btn btn-ghost" type="button">Undo changes</button><span id="zb-rules-saved" class="muted small"></span></div>
         </div>
@@ -761,28 +771,16 @@
         <form id="settings-form" class="card form">
           <label>Server name <input id="set-name" type="text" maxlength="64" /></label>
           <label>Memory: <strong id="set-ram-label"></strong>
-            <input id="set-ram" type="range" min="2048" step="512" />
+            <input id="set-ram" type="range" min="1024" step="512" />
           </label>
           <label><input id="set-auto-restart" type="checkbox" checked /> Restart automatically after a crash</label>
           <div class="grid-2">
             <label>Message shown in the server list <input id="set-motd" type="text" /></label>
             <label>Max players <input id="set-maxplayers" type="number" min="1" max="200" /></label>
-            <label>Difficulty
-              <select id="set-difficulty">
-                <option value="peaceful">Peaceful</option>
-                <option value="easy">Easy</option>
-                <option value="normal">Normal</option>
-                <option value="hard">Hard</option>
-              </select>
-            </label>
             <label>Port <input id="set-port" type="number" min="1024" max="65535" /></label>
             <label>Spawn protection radius <input id="set-spawn-protection" type="number" min="0" max="1000" /></label>
-            <label>Default game mode<select id="set-gamemode"><option value="survival">Survival</option><option value="creative">Creative</option><option value="adventure">Adventure</option><option value="spectator">Spectator</option></select></label>
-            <label><input id="set-pvp" type="checkbox" /> Player versus player damage</label>
-            <label><input id="set-command-blocks" type="checkbox" /> Enable command blocks</label>
-            <label><input id="set-force-gamemode" type="checkbox" /> Force default game mode on join</label>
           </div>
-          <div class="muted small" id="settings-hint">Game settings appear after the server has started once. Changes apply the next time it starts.</div>
+          <div class="muted small" id="settings-hint">These appear after the server has started once. Changes apply the next time it starts.</div>
           <div class="row">
             <button class="btn btn-primary" type="submit">Save</button>
             <span id="settings-saved" class="muted small"></span>
@@ -794,13 +792,32 @@
           <button id="playit-unlink" class="btn">Disconnect playit.gg</button>
         </div>
         <div class="card row">
-          <button id="open-folder" class="btn">Open server folder</button>
+          <button id="open-folder" class="btn" data-desktop-only>Open server folder</button>
           <span class="spacer"></span>
           <button id="delete-server" class="btn btn-danger">Delete server</button>
         </div>
       </div>
     </section>
   </main>
+
+  <!-- Servers that run on another computer -->
+  <div id="remote-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="remote-title">
+    <form id="remote-form" class="modal-box remote-box">
+      <h2 id="remote-title">Servers on another computer</h2>
+      <p class="muted">Control an old laptop or home server that runs EZ Host for Linux. Your games run there, so this PC can be off.</p>
+      <ul id="remote-list" class="remote-list"></ul>
+      <label>Address
+        <input id="remote-address" type="text" placeholder="name@192.168.1.20" autocomplete="off" spellcheck="false" />
+      </label>
+      <p class="muted small">Use the same address as for SSH. The connection is encrypted and nothing is opened to the internet. On a private network you can also paste the page's address, such as http://100.64.0.5:27800.</p>
+      <p id="remote-error" class="notice error hidden" role="alert"></p>
+      <div class="row">
+        <span class="spacer"></span>
+        <button id="remote-close" class="btn btn-ghost" type="button">Close</button>
+        <button id="remote-connect" class="btn btn-primary" type="submit">Connect</button>
+      </div>
+    </form>
+  </div>
 
   <!-- Settings for the app itself -->
   <div id="app-settings-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="app-settings-title">
@@ -858,7 +875,7 @@
         </label>
         <label class="checkbox"><input id="as-whitelist" type="checkbox" /> Turn the whitelist on for new servers</label>
       </fieldset>
-      <fieldset class="settings-group">
+      <fieldset class="settings-group" data-desktop-only>
         <legend>Windows</legend>
         <label class="checkbox"><input id="as-startup" type="checkbox" /> Open EZ Host when Windows starts</label>
         <p class="muted small">Only works in the installed app.</p>
@@ -961,11 +978,16 @@
   </div>
 
   <div id="toast" class="toast hidden" role="status"></div>
+  <script src="place.js"></script>
   <script src="rust.js"></script>
   <script src="rust-map.js"></script>
   <script src="rust-plugins.js"></script>
   <script src="rust-rules.js"></script>
+  <script src="extras.js"></script>
+  <script src="friends.js"></script>
+  <script src="controls.js"></script>
   <script src="app.js"></script>
   <script src="map.js"></script>
+  <script src="remote.js"></script>
 </body>
 </html>

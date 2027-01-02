@@ -4,12 +4,12 @@ const fs = require('fs');
 const fsp = require('fs/promises');
 const path = require('path');
 const crypto = require('crypto');
-const { execFile } = require('child_process');
 const AdmZip = require('adm-zip');
 const { download, mapLimit } = require('./http');
 const { readIndex, describeDependencies } = require('./mrpack');
 const { hashModJars } = require('./launchers');
 const { safeJoin } = require('./paths');
+const { zipTar } = require('./archive');
 
 const sha1 = (buf) => crypto.createHash('sha1').update(buf).digest('hex');
 
@@ -75,15 +75,7 @@ function curseForgeLoaderId(loader, loaderVersion) {
 }
 
 function zipFolder(folder, outFile) {
-  // Windows 10+ ships bsdtar, which writes zip files without loading them into memory.
-  // Call it by full path: a GNU tar from Git or MSYS on PATH cannot write zips.
-  const tar =
-    process.platform === 'win32' ? path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'tar.exe') : 'bsdtar';
-  return new Promise((resolve, reject) =>
-    execFile(tar,['-a', '-c', '-f', outFile, '-C', folder, ...fs.readdirSync(folder)], { windowsHide: true }, (err, _o, stderr) =>
-      err ? reject(new Error(`Could not create zip: ${stderr || err.message}`)) : resolve()
-    )
-  );
+  return zipTar(['-a', '-c', '-f', outFile, '-C', folder, ...fs.readdirSync(folder)], 'Could not create zip');
 }
 
 async function copyInto(src, dest) {

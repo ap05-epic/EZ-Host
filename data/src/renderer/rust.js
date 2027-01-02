@@ -70,14 +70,15 @@ async function openRustNew() {
   $('rustnew-max').value = 10;
   $('rustnew-size').value = 2500;
   $('rustnew-plugins').checked = true;
+  $('rustnew-port').checked = !REMOTE;
   renderRustNew();
   const [accounts, presets] = await Promise.all([attempt(() => api.rustHostAccounts()), attempt(() => api.rustPresets())]);
   if (!state.rustNew) return;
-  state.rustNew.accounts = accounts || [];
+  state.rustNew.accounts = [...(accounts || []), ...(REMOTE && window.EZHOST_PLAYERS) || []];
   state.rustNew.presets = presets || [];
   fill($('rustnew-host'),
     state.rustNew.accounts.map((a) => el('option', { value: a.steamId }, `${a.name || a.steamId} (Steam on this PC)`)),
-    el('option', { value: '' }, state.rustNew.accounts.length ? 'Nobody yet' : 'Whoever joins from this PC first'));
+    el('option', { value: '' }, state.rustNew.accounts.length ? 'Nobody yet' : REMOTE ? 'Whoever joins first from your home network' : 'Whoever joins from this PC first'));
   renderRustNew();
 }
 
@@ -120,6 +121,7 @@ function checkRustForm() {
   const link = $('rustnew-link').value.trim();
   const need = rustMemoryMb(size || 0);
   $('rustnew-memory').textContent = r.kind === 'link' && !mapsPage(link) ? 'How much memory it needs depends on the map. Most use 7 to 10 GB.'
+    : REMOTE ? `The server will use about ${formatMb(need)} of memory, and ${PLACE} has ${formatMb(window.EZHOST.availableMb || state.totalMemoryMb)} free right now.${need > (window.EZHOST.availableMb || state.totalMemoryMb) ? ' Pick a smaller map, or stop another server first.' : ' It grows as people build.'}`
     : need > state.totalMemoryMb * 0.6
       ? `This map needs about ${formatMb(need)} of memory, and this PC has ${formatMb(state.totalMemoryMb)} in total. The game needs a lot of memory too, so pick a smaller map if you also play on this PC.`
       : `The server will use about ${formatMb(need)} of this PC's ${formatMb(state.totalMemoryMb)} of memory. It grows as people build.`;
@@ -179,7 +181,7 @@ async function loadRustJoin(id) {
   if (!info || id !== state.selectedId) return;
   state.rustJoin[id] = info;
   $('lan-addresses').replaceChildren(
-    ...[['You, on this PC', info.local], ...info.lan.map((l) => ['Same Wi-Fi / home network', l.address])]
+    ...[...(REMOTE ? [] : [['You, on this PC', info.local]]), ...info.lan.map((l) => ['Same Wi-Fi / home network', l.address])]
       .map(([who, address]) => el('div', { class: 'address' }, el('span', { class: 'who' }, who), el('code', {}, `client.connect ${address}`), copyButton(`client.connect ${address}`))));
   renderRustOnline();
 }
@@ -207,7 +209,7 @@ async function allowRustFirewall(button) {
   loadRustJoin(state.selectedId);
 }
 
-/** Steps for opening the port by hand, filled in with this PC's own numbers. */
+/** Steps for opening the port by hand, filled in with the real numbers. */
 function rustPortSteps(info) {
   const c = info.connection || {};
   const row = (label, value) => el('div', { class: 'address' }, el('span', { class: 'who' }, label), el('code', {}, value), copyButton(value));
@@ -221,7 +223,8 @@ function rustPortSteps(info) {
     el('div', { class: 'addresses' },
       row('Port (inside and outside)', String(info.port)),
       row('Protocol', info.invite && info.invite.enabled ? 'UDP and TCP' : 'UDP'),
-      c.lanIp ? row('This PC\'s address', c.lanIp) : null));
+      info.phone && info.phone.on ? row('For the phone app, a second entry', `${info.phone.port} TCP`) : null,
+      c.lanIp ? row(REMOTE ? `${PLACE}'s address` : 'This PC\'s address', c.lanIp) : null));
 }
 
 /** The text to send to a friend: the link, and what to do when the link is no use. */
@@ -243,7 +246,7 @@ function renderRustOnline() {
   const box = $('online-box');
   renderRustInvite(info);
   if (!info || !info.connection) {
-    fill(box, el('p', { class: 'muted' }, 'Start the server to get the link your friends use to join.'), renderRustFirewall(info));
+    fill(box, el('p', { class: 'muted' }, 'Start the server to see how your friends can join.'), renderRustFirewall(info));
     renderRustSteps(null, Boolean(info && info.invite && info.invite.enabled));
     return;
   }
@@ -262,14 +265,57 @@ function renderRustOnline() {
     c.state === 'checking' ? el('p', { class: 'muted' }, c.message)
       : good ? el('div', { class: 'row wrap' }, el('span', { class: 'dot online' }), el('span', { class: 'grow' }, c.message), again)
         : el('div', { class: `notice${unsure ? '' : ' error'}` },
-          el('strong', {}, unsure ? 'One more step before friends can join' : 'Friends cannot reach this PC yet'),
+          el('strong', {}, unsure ? 'One more step before friends can join' : 'Friends cannot connect yet'),
           el('p', {}, c.message),
           el('div', { class: 'row wrap' }, again,
             c.state === 'shared' ? el('button', { class: 'btn btn-ghost', type: 'button', onclick: () => attempt(() => api.openExternal('https://www.zerotier.com/download/')) }, 'Open the ZeroTier website') : null)),
     good && useLink && !invite.reachable ? el('p', { class: 'muted small' }, `Your router did not open the invite page (TCP ${info.port}). If the link does not open for a friend, send them the line for the F1 console instead.`) : null,
+    info.tailscale ? rustTailscale(info) : null,
     renderRustFirewall(info),
-    unsure || !info.openPort ? rustPortSteps(info) : null);
+    unsure || !info.openPort ? rustPortSteps(info) : null,
+    rustPhone(info));
   renderRustSteps(good || unsure ? command : null, useLink);
+}
+
+/** The Rust+ phone app: how to pair, or what is in the way. */
+function rustPhone(info) {
+  const { phone } = info;
+  if (!phone || !phone.on || !info.running) return null;
+  if (!phone.problem) return el('p', { class: 'muted small' }, phone.ready ? 'Phone app: in the game, press Esc, open Rust+ and choose "Pair with server".' : 'Phone app: Rust is still setting it up. This can take a few minutes after a start.');
+  return el('div', { class: 'notice' },
+    el('strong', {}, 'The Rust+ phone app cannot reach this server'),
+    el('p', {}, `The game itself works fine. For the phone app, your router also has to send TCP port ${phone.port} to ${REMOTE ? PLACE : 'this PC'}.`),
+    el('div', { class: 'row wrap' }, el('button', { class: 'btn btn-ghost', type: 'button', onclick: async (e) => {
+      const id = state.selectedId;
+      e.target.disabled = true;
+      e.target.textContent = 'Trying…';
+      const next = await attempt(() => api.retryRustPhone(id));
+      if (next) info.phone = next;
+      if (id === state.selectedId) renderRustOnline();
+      if (next) toast(next.problem ? 'Still no way in for the phone app' : next.ready ? 'The phone app works. You can pair in the game now.' : 'Rust is still trying. Look again in a few minutes.');
+    } }, 'Try again')));
+}
+
+/** The way in that needs no open port at all. */
+function rustTailscale(info) {
+  const command = `client.connect ${info.tailscale}`;
+  return el('div', {},
+    el('div', { class: 'address' }, el('span', { class: 'who' }, 'Over Tailscale, press F1 and paste'), el('code', {}, command), copyButton(command)),
+    el('p', { class: 'muted small' }, `Works for you, and for friends you share ${REMOTE ? PLACE : 'this PC'} with in Tailscale. Your router stays closed.`),
+    tailscaleLimit(info.gamePorts));
+}
+
+/** Sharing opens everything on that computer to a friend, so this is the rule that leaves only the games. */
+function tailscaleLimit(ports) {
+  const rules = `"grants": [
+  {"src": ["autogroup:member", "autogroup:tagged"], "dst": ["*"], "ip": ["*"]},
+  {"src": ["autogroup:shared"], "dst": ["*"], "ip": ${JSON.stringify(ports).replaceAll(',', ', ')}}
+],`;
+  return el('details', { class: 'lan' },
+    el('summary', {}, `Before you share it: let friends reach the ${ports.length > 1 ? 'games' : 'game'} and nothing else`),
+    el('p', { class: 'muted small' }, `Somebody you share ${REMOTE ? PLACE : 'this PC'} with can normally reach everything it offers in Tailscale. Open the Access controls page in Tailscale, and put this in place of the "grants" part that lets everybody reach everything ("src": ["*"]). Your own devices keep working as before. If you make another server later, look here again: its port is then in the list too.`),
+    el('pre', { class: 'small' }, rules),
+    copyButton(rules));
 }
 
 /** The Invite link card on the Friends' setup tab. */
@@ -288,9 +334,9 @@ function renderRustInvite(info) {
   $('invite-enabled').onchange = (e) => change({ enabled: e.target.checked });
   fill($('rust-invite'),
     el('p', {}, 'Your friends open one link, see your server and the map, and press ', el('strong', {}, 'Join'), '. Steam starts Rust and connects them. The first press also puts them on your friends list, so you do not have to look up anyone\'s Steam ID.'),
-    !invite.enabled ? el('p', { class: 'muted small' }, 'The link is off. Friends join with the console line and you approve them on the Players tab.')
+    !invite.enabled ? el('p', { class: 'muted small' }, `The link is off. Friends join with the console line and you approve them on the Players tab.${REMOTE ? ` Turning it on shows a small page on ${PLACE} to whoever has the link, and your router then has to forward TCP port ${info.port} as well.` : ''}`)
       : invite.live ? el('div', { class: 'row wrap' },
-        el('button', { class: 'btn', type: 'button', onclick: () => attempt(() => api.openExternal(invite.here)) }, 'See what friends see'),
+        el('button', { class: 'btn', type: 'button', onclick: () => attempt(() => api.openExternal(REMOTE ? invite.home : invite.here)) }, 'See what friends see'),
         invite.home ? copyButton(invite.home, 'Copy link for the same Wi-Fi') : null,
         can ? el('button', { class: 'btn btn-ghost', type: 'button', onclick: async () => {
           if (await confirmDialog('The old link stops working. Friends who already joined stay on your list.', { title: 'Make a new link?', confirmText: 'Make new link', danger: false })) change({ renew: true }, 'New link ready');
@@ -312,6 +358,7 @@ function renderRustFirewall(info) {
 function renderRustSteps(command, useLink = false) {
   const s = current();
   const wl = state.rustFriendsOnly !== false;
+  const home = s && state.rustJoin[s.id] && state.rustJoin[s.id].lan[0];
   const byHand = el('ol', { class: 'zb-join-steps' },
     el('li', {}, 'Open Rust and wait for the main menu.'),
     el('li', {}, 'Press ', el('strong', {}, 'F1'), ' to open the console.'),
@@ -323,7 +370,7 @@ function renderRustSteps(command, useLink = false) {
         el('li', {}, 'They press ', el('strong', {}, 'Join'), ' on the page. Rust starts and connects by itself.')),
       el('h4', { class: 'plug-group' }, 'If Rust is already open'), byHand] : byHand,
     wl && !useLink ? el('p', { class: 'muted small' }, 'Friends only is on. Add them on the Players tab first, or let them try once and press Approve when they show up there.') : null,
-    el('p', { class: 'muted small' }, 'You are on this PC, so you join with ', el('code', {}, `client.connect localhost:${s ? s.port : ''}`), '.'),
+    el('p', { class: 'muted small' }, REMOTE ? 'At home you join with ' : 'You are on this PC, so you join with ', el('code', {}, `client.connect ${REMOTE && home ? home.address : `localhost:${s ? s.port : ''}`}`), '.'),
     el('p', { class: 'muted small' }, 'Everyone needs their own copy of Rust on Steam. If someone sees "Steam Auth Failed", they should turn off any VPN and restart Steam.'));
 }
 
@@ -342,7 +389,7 @@ function renderRustWhitelist(wl) {
     if (await attempt(async () => (await api.whitelistRemove(s.id, p.steamId), true))) loadWhitelist();
   };
   fill($('wl-list'),
-    wl.players.length ? null : el('li', { class: 'muted' }, 'Nobody yet. You are added automatically the first time you join from this PC.'),
+    wl.players.length ? null : el('li', { class: 'muted' }, REMOTE ? 'Nobody yet. The first person who joins from your home network is added automatically.' : 'Nobody yet. You are added automatically the first time you join from this PC.'),
     wl.players.map((p) => el('li', {}, rustHead(24, { avatar: p.avatar }), p.name, p.isHost ? el('span', { class: 'tag' }, 'You') : null,
       el('button', { type: 'button', title: `Remove ${p.name}`, onclick: remove(p) }, '×'))));
   $('wl-refused').classList.toggle('hidden', !wl.enabled || !wl.refused.length);
@@ -609,6 +656,8 @@ async function loadRustSettings() {
   $('rust-url').value = v.url;
   $('rust-openport').checked = v.openPort;
   $('rust-listed').checked = v.listed;
+  $('rust-phone').checked = v.phone;
+  $('rust-phone-help').textContent = `Team chat, alarms, cameras and the map on your phone. It needs one more port that is open to the internet: TCP ${v.phonePort}.`;
   $('rust-autorestart').checked = s.autoRestart !== false;
   $('rust-saved').textContent = '';
 }
@@ -627,6 +676,7 @@ async function saveRustSettings(event) {
       url: $('rust-url').value.trim(),
       openPort: $('rust-openport').checked,
       listed: $('rust-listed').checked,
+      phone: $('rust-phone').checked,
     });
     await api.update(s.id, { autoRestart: $('rust-autorestart').checked });
     return result;
@@ -634,7 +684,7 @@ async function saveRustSettings(event) {
   if (!saved) return;
   await refreshServers();
   await loadRustSettings();
-  $('rust-saved').textContent = s.status !== 'running' ? 'Saved.' : saved.needsRestart ? 'Saved. Restart the server for the port and game mode changes.' : 'Saved, and already active on the server.';
+  $('rust-saved').textContent = s.status !== 'running' ? 'Saved.' : saved.needsRestart ? 'Saved. Restart the server for the connection and game mode changes.' : 'Saved, and already active on the server.';
 }
 
 // ---------- a new map ----------

@@ -115,7 +115,7 @@ input[type=range] { width: 100%; accent-color: var(--accent); }
 .checkbox { display: flex; gap: 8px; align-items: center; cursor: pointer; }
 
 /* ---------- New server ---------- */
-.source-tabs { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; }
+.source-tabs { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 12px; }
 .source-tab {
   display: flex; flex-direction: column; gap: 4px; text-align: left; padding: 14px 16px; cursor: pointer;
   background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); color: var(--text); font: inherit;
@@ -135,6 +135,9 @@ input[type=range] { width: 100%; accent-color: var(--accent); }
 .pack-card img, .pack-card .icon-fallback { width: 56px; height: 56px; border-radius: 10px; flex-shrink: 0; }
 .pack-card .title { font-weight: 600; margin-bottom: 3px; }
 .pack-card .desc { color: var(--muted); font-size: 12px; line-height: 1.4; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.pack-card.tall .desc { -webkit-line-clamp: 4; }
+.pack-card.whole .desc { display: block; }
+select.fit { width: auto; }
 .pack-card .launcher { font-size: 11px; color: var(--info); margin-bottom: 2px; }
 .tags { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
 .tag { font-size: 11px; padding: 2px 7px; border-radius: 5px; background: var(--panel-3); color: var(--muted); }
@@ -161,6 +164,7 @@ input[type=range] { width: 100%; accent-color: var(--accent); }
 .install-steps li.active::before { content: '◐'; color: var(--warn); }
 .install-steps li.done { color: var(--accent); }
 .install-steps li.done::before { content: '✓'; }
+#progress-label { display: flex; justify-content: space-between; gap: 4px 16px; flex-wrap: wrap; margin-top: 6px; min-height: 1.4em; font-variant-numeric: tabular-nums; }
 .progress { height: 8px; background: var(--panel-3); border-radius: 4px; overflow: hidden; }
 .progress-bar { height: 100%; width: 0; background: var(--accent); transition: width .25s; }
 .progress-bar.indeterminate { width: 30%; animation: slide 1.2s infinite ease-in-out; }
@@ -403,7 +407,8 @@ input[type=range] { width: 100%; accent-color: var(--accent); }
 
 /* ---------- Per-game parts ---------- */
 html:not([data-game="zomboid"]) .zb-only,
-html:not([data-game="rust"]) .rust-only { display: none !important; }
+html:not([data-game="rust"]) .rust-only,
+html:is([data-game="zomboid"], [data-game="rust"]) .mc-only { display: none !important; }
 /* Accent swatches for every theme's choices */
 .accent-row { flex-wrap: wrap; }
 .accent-swatch.orange span { background: #ff7a1a; }
@@ -512,3 +517,11 @@ textarea { width: 100%; padding: 9px 11px; border-radius: 8px; border: 1px solid
 #zb-rules-search { max-width: 320px; }
 
 .app-settings-box { overflow-x: hidden; }
+
+/* ---------- servers on another computer ---------- */
+.remote-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.remote-list:empty { display: none; }
+.remote-list li { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border: 1px solid var(--border); }
+.remote-list .grow { display: grid; flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.remote-list .checkbox { white-space: nowrap; }
+.remote-box { width: min(560px, calc(100vw - 40px)); }

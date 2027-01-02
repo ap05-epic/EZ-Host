@@ -22,13 +22,14 @@ const { RustProcess } = require('./process');
 const { RustConnection } = require('./connection');
 const { firewallStatus, allowThroughFirewall } = require('./firewall');
 const { localAccounts, findAccount, Avatars } = require('./steam');
-const { isPrivate, lanAddresses } = require('./router');
+const { isPrivate, lanAddresses, isNeighbour, tailscaleAddress } = require('../../engine/network');
+const { freeMemoryMb } = require('../../engine/memory');
 const { RustPlugins } = require('./plugins');
 const { RustMap, parseEntities } = require('./map');
 const { RustOptions, PRESETS, SCENES, companionSettings, checkMapLink, readRustMapsLink } = require('./options');
 const { InviteServer, newToken, joinLink, INVITE_MINUTES } = require('./invite');
 const { VEHICLES, CREATURES } = require('./vehicles');
-const { rustAdvice, CALM_FPS } = require('./advice');
+const { rustAdvice, CALM_FPS, NORMAL_FPS, QUIET_FPS } = require('./advice');
 const carbon = require('./carbon');
 const cfg = require('./config');
 
@@ -62,6 +63,9 @@ const DEFAULTS = { 'decay.scale': '1', 'decay.upkeep': 'true', 'server.descripti
 // What only the app's own plugin can do to a player.
 const COMPANION_ACTIONS = ['heal', 'vitals', 'teleport', 'teleport-to', 'item-amount', 'item-repair', 'item-remove', 'clear', 'learn', 'protect', 'hide'];
 
+/** The port the Rust+ phone app uses. Rust's own choice, and its service only accepts 10000 and up. */
+const phonePort = (port) => Math.max(10000, Number(port) + 67);
+
 const exeName = () => (process.platform === 'win32' ? 'RustDedicated.exe' : 'RustDedicated');
 const whole = (value, min, max, fallback) => {
   const n = Math.floor(Number(value));
@@ -93,6 +97,12 @@ function explainRejection(reason) {
   return null;
 }
 
+/** How much of the island's paths is ready, 0 to 1, from Rust's own report. Null when it says nothing about it. */
+function pathsBuilt(report) {
+  const m = /^default\s.*\btiles\s+(\d+)\/(\d+)/m.exec(String(report || ''));
+  return m && Number(m[2]) > 0 ? Number(m[1]) / Number(m[2]) : null;
+}
+
 class RustGame {
   constructor(manager) {
     this.m = manager;
@@ -101,6 +111,8 @@ class RustGame {
     this.updating = null;
     this.connections = new Map();
     this.timers = new Map();
+    this.building = new Set(); // new islands whose paths are not finished yet
+    this.hurried = new Set(); // servers that were told to hurry with them
     this.refused = new Map(); // id -> Map(steamId -> { steamId, name, at })
     this.links = new Map(); // id -> { ok, problem } while a server with plugins runs
     this.pages = new Map(); // id -> InviteServer
@@ -163,12 +175,12 @@ class RustGame {
     this.updating = (async () => {
       const first = !fs.existsSync(this.exe());
       if (first) await this.checkDisk();
-      const steamcmd = await ensureSteamCmd(this.steamcmdDir, log, { game: 'Rust', linux: true });
+      const steamcmd = await ensureSteamCmd(this.steamcmdDir, log);
       log(first ? 'Downloading the Rust dedicated server (about 5 GB on disk, one time only)...' : 'Checking for Rust server updates...');
       const run = () => appUpdate(steamcmd, this.installDir, APP_ID, {
         log,
         validate: first,
-        onProgress: (percent, label) => progress(`Rust server: ${label}`, Math.round(percent), 100),
+        onProgress: ({ label, done, total }) => progress(`Rust server: ${label}`, done, total),
       });
       try {
         await run();
@@ -199,11 +211,13 @@ class RustGame {
   }
 
   /** Create a Rust server and install it in the background. */
-  async create({ name, worldSize, seed, mapLink = '', settings = {}, friendsOnly = true, openPort = true, hostSteamId = null, plugins = true, preset = null } = {}) {
+  async create({ name, worldSize, seed, mapLink = '', settings = {}, friendsOnly = true, openPort = null, hostSteamId = null, plugins = true, preset = null } = {}) {
     if (!String(name || '').trim()) throw new Error('Give the server a name');
     const map = await this.chooseMap({ worldSize, seed, mapLink });
     const size = map.worldSize;
-    const host = hostSteamId ? this.hostAccounts().find((a) => a.steamId === hostSteamId) || (cfg.STEAM_ID.test(hostSteamId) ? { steamId: hostSteamId, name: '' } : null) : null;
+    let host = hostSteamId ? this.hostAccounts().find((a) => a.steamId === hostSteamId) || null : null;
+    // Chosen on another PC, which only sends the number: ask Steam for the name that goes with it.
+    if (!host && cfg.STEAM_ID.test(hostSteamId || '')) host = await findAccount(hostSteamId).catch(() => ({ steamId: hostSteamId, name: '' }));
     const id = await this.m.createConfig(name, memoryForMap(size), { type: 'rust' });
     await this.m.updateConfig(id, {
       game: 'rust',
@@ -214,15 +228,18 @@ class RustGame {
         ...map,
         maxPlayers: whole(settings.maxPlayers, 1, 200, 10),
         friendsOnly: friendsOnly !== false,
-        openPort: openPort !== false,
+        // A home server holds more than games, so its router only opens up when the owner asks for it.
+        openPort: typeof openPort === 'boolean' ? openPort : !this.m.remote,
         listed: false,
         host,
         friends: host ? [host] : [],
         plugins: plugins !== false,
-        invite: { enabled: true, token: newToken() },
+        // The page needs a second open port (TCP), so a home server only gets it when its owner wants it.
+        invite: { enabled: !this.m.remote, token: newToken() },
       },
     });
     this.writeSettings(id, { hostname: name, ...settings });
+    if (this.m.remote) await this.calmDown(id);
     if (PRESETS.some((p) => p.id === preset)) await this.rules.applyPreset(id, preset);
     if (host) cfg.setUser(this.cfgDir(id), { ...host, group: 'owner' });
     return this.beginSetup(id);
@@ -337,6 +354,8 @@ class RustGame {
       '+server.worldsize', String(worldSize),
       '+server.seed', String(seed),
       ...(customMap ? ['+server.levelurl', customMap.url] : []),
+      // For the paths of a new island. Rust's own 4 stays where somebody may be playing on the same computer.
+      ...(this.m.remote ? ['+rustnav.numthreads', String(Math.min(8, Math.max(2, Math.floor(os.cpus().length / 2))))] : []),
       '+server.maxplayers', String(maxPlayers),
       // Commands are only taken from this PC, with a password made for this run.
       '+rcon.web', '1',
@@ -366,8 +385,10 @@ class RustGame {
     await fsp.mkdir(this.cfgDir(id), { recursive: true });
     await fsp.mkdir(path.join(this.installDir, 'server'), { recursive: true });
     const config = this.m.readConfig(id);
-    // The phone app link (Rust+) needs another open port, so it stays off unless the host set it up.
-    if (cfg.readServerCfg(this.serverCfg(id))['app.port'] === undefined) cfg.writeServerCfg(this.serverCfg(id), { 'app.port': '-1' });
+    // The phone app link (Rust+) needs another open port, so it stays off until the host wants it.
+    // A port somebody wrote in the file by hand stays as it is.
+    const { phone } = this.options(id);
+    if (typeof phone === 'boolean' || cfg.readServerCfg(this.serverCfg(id))['app.port'] === undefined) cfg.writeServerCfg(this.serverCfg(id), { 'app.port': phone ? String(phonePort(config.port)) : '-1' });
     if (this.pluginsOn(id)) {
       try {
         await carbon.ensureCarbon(this.installDir, { log, progress });
@@ -423,6 +444,7 @@ class RustGame {
       if (timer.unref) timer.unref();
       this.timers.set(id, timer);
     });
+    proc.on('phone', () => this.m.emit('rust', id));
     proc.on('exit', () => {
       clearInterval(this.timers.get(id));
       this.timers.delete(id);
@@ -448,6 +470,77 @@ class RustGame {
     await this.rules.refresh(id).catch(() => {});
     // Drawn once per map, so the Map tab and the invite page have it ready.
     if (!this.map.saved(id)) await this.map.draw(id).catch((err) => log(`Map picture: ${err.message}`));
+    await this.pace(id);
+    proc.on('players', () => this.pace(id).catch(() => {}));
+    await this.buildPaths(id, proc, log);
+    await this.freeBuildMemory(id, proc, log);
+  }
+
+  /**
+   * On a new island Rust first works out where its characters can walk. Until
+   * that is done there is nobody at any landmark on land: no scientists, no
+   * guards. It does a little per round, so the slow pace of an empty server
+   * holds it up (a 4500 island: 11 minutes instead of 7, on 4 cores). This
+   * lets it work at full speed, and reports on it.
+   */
+  async buildPaths(id, proc, log, { every = 5000, longest = 60 * 60000 } = {}) {
+    const look = async () => pathsBuilt(await this.m.rcon(id, 'rustnav.navmeshstats').catch(() => ''));
+    const here = () => this.m.processes.get(id) === proc && this.m.isRunning(id);
+    let part = await look();
+    if (part === null || part >= 1) return;
+    const started = Date.now();
+    let told = 0;
+    log('Working out where scientists and guards can walk on this new island. They come to the landmarks when that is done. You can play already.');
+    this.building.add(id);
+    try {
+      await this.pace(id); // and again whenever somebody comes or goes
+      while (here() && part !== null && part < 1 && Date.now() - started < longest) {
+        await new Promise((resolve) => setTimeout(resolve, every));
+        part = await look();
+        const quarter = Math.floor((part || 0) * 4);
+        if (quarter > told && quarter < 4) { told = quarter; log(`Paths for scientists and guards: ${quarter * 25} % done.`); }
+      }
+    } finally {
+      this.building.delete(id);
+      if (here()) await this.pace(id).catch(() => {});
+    }
+    if (here() && part >= 1) log('The paths are done. Scientists and guards are on their way to the landmarks.');
+  }
+
+  /**
+   * Building a map leaves 0.6 to 0.8 GB behind that Rust only gives back when it
+   * starts again (measured at sizes 2500 and 3500). On a computer that also does
+   * other work that is worth one restart, as long as nobody is on yet.
+   */
+  async freeBuildMemory(id, proc, log) {
+    if (!this.m.remote || !proc.newWorld || this.m.players(id).length || !this.m.isRunning(id)) return;
+    log('The map is built. Restarting once, which frees the memory that building it took.');
+    proc.restartRequested = true;
+    await proc.stop();
+  }
+
+  /**
+   * On a computer that also does other work, an empty island runs slowly: that
+   * takes less than half the processor time. Full speed is back the moment
+   * someone connects, long before they are in.
+   */
+  async pace(id) {
+    if (!this.m.isRunning(id)) return;
+    const building = this.building.has(id);
+    const empty = !this.m.players(id).length;
+    // Milliseconds per round for the paths. Rust's own 1 is meant for a server full of people.
+    if (building || this.hurried.has(id)) {
+      await this.m.rcon(id, `rustnav.collectbudgetms ${!building ? 1 : empty ? 10 : 3}`);
+      if (building) this.hurried.add(id); else this.hurried.delete(id);
+    }
+    if (!this.m.remote) return;
+    const full = Number(cfg.readServerCfg(this.serverCfg(id))['fps.limit']) || NORMAL_FPS;
+    await this.m.rcon(id, `fps.limit ${!empty ? full : building ? NORMAL_FPS : Math.min(QUIET_FPS, full)}`);
+  }
+
+  /** True while the server is slowed down because nobody is there. */
+  resting(id) {
+    return Boolean(this.m.remote) && !this.m.players(id).length;
   }
 
   // ---------- plugins ----------
@@ -554,7 +647,7 @@ class RustGame {
     this.closePage(id);
     let { invite } = this.options(id);
     if (!invite || !invite.token) {
-      invite = { enabled: invite ? invite.enabled !== false : true, token: newToken() };
+      invite = { enabled: invite ? invite.enabled !== false : !this.m.remote, token: newToken() };
       await this.setOptions(id, { invite });
     }
     if (!invite.enabled) return null;
@@ -663,6 +756,7 @@ class RustGame {
       // The second port only matters for the public server list.
       extraPorts: config.rust.listed ? [port + 1] : [],
       webPort: this.pages.has(id) ? port : null,
+      phonePort: config.rust.phone ? phonePort(port) : null,
       auto: config.rust.openPort !== false,
       confirmedIp: config.rust.confirmedIp || null,
       log,
@@ -678,18 +772,48 @@ class RustGame {
     const config = this.m.readConfig(id);
     const port = Number(config.port);
     const connection = this.connections.get(id);
+    const tailscale = tailscaleAddress();
     return {
       port,
       local: `localhost:${port}`,
+      tailscale: tailscale ? `${tailscale}:${port}` : null,
+      gamePorts: this.m.gamePorts(),
       lan: lanAddresses().map(({ adapter, address }) => ({ adapter, address: `${address}:${port}` })),
       openPort: config.rust.openPort !== false,
       listed: Boolean(config.rust.listed),
       running: this.running(id),
       connection: connection ? connection.state : null,
       invite: this.inviteInfo(id),
+      phone: await this.phoneInfo(id),
       linked: this.linked(id),
       firewall: await firewallStatus(this.exe()),
     };
+  }
+
+  /** The Rust+ phone app. The game's own service tests the port at every start and says when it cannot get in. */
+  async phoneInfo(id) {
+    const { rust, port } = this.m.readConfig(id);
+    const proc = this.m.processes.get(id);
+    const on = rust.phone === true;
+    const problem = Boolean(on && proc && proc.child && proc.phoneProblem);
+    // "not enabled" without a problem means it is still signing in with the game's own service.
+    const ready = on && !problem && this.m.isRunning(id) && !/not enabled/i.test(await this.m.rcon(id, 'app.info').catch(() => 'not enabled'));
+    return { on, port: phonePort(port), problem, ready };
+  }
+
+  /** Let the game test the phone port again, for example after opening it on the router. */
+  async retryPhone(id) {
+    if (!this.m.isRunning(id)) throw new Error('Start the server first');
+    const proc = this.m.processes.get(id);
+    proc.phoneProblem = false;
+    await this.m.rcon(id, 'app.retry_initialize true');
+    let info = await this.phoneInfo(id);
+    for (let i = 0; i < 15 && !info.problem && !info.ready; i += 1) {
+      await new Promise((r) => setTimeout(r, 1000));
+      info = await this.phoneInfo(id);
+    }
+    this.m.emit('rust', id);
+    return info;
   }
 
   /** Look at the router again, for example after opening the port by hand. */
@@ -729,8 +853,12 @@ class RustGame {
   }
 
   /** The person at this PC is the host: they connect through "localhost" or this PC's own address. */
-  isThisPc(ip) {
-    return ip === '127.0.0.1' || ip === '::1' || lanAddresses().some((a) => a.address === ip);
+  /** Whether this player is the owner: on this PC, or (when the servers run on another computer) at home with it. */
+  isOwner(id, ip) {
+    if (ip === '127.0.0.1' || ip === '::1' || lanAddresses().some((a) => a.address === ip)) return true;
+    // Some routers show everybody from outside as the router itself, so that address proves nothing.
+    const { gateway } = (this.connections.get(id) || {}).state || {};
+    return this.m.remote && ip !== gateway && isNeighbour(ip);
   }
 
   isAllowed(id, steamId) {
@@ -743,7 +871,7 @@ class RustGame {
       const connection = this.connections.get(id);
       if (connection && connection.confirm(player.ip)) await this.setOptions(id, { confirmedIp: connection.confirmedIp });
     }
-    if (player.ip && this.isThisPc(player.ip)) await this.welcomeHost(id, player);
+    if (player.ip && this.isOwner(id, player.ip)) await this.welcomeHost(id, player);
     if (!this.isAllowed(id, player.steamId)) {
       if (!this.usedInvite(id, player.ip)) return this.turnAway(id, player);
       await this.addFriend(id, player, 'opened your invite link and is now on your friends list.');
@@ -753,7 +881,7 @@ class RustGame {
     if (refused && refused.delete(player.steamId)) this.m.emit('whitelist', id, this.whitelistStatus(id));
   }
 
-  /** First time the host joins from this PC: put them on the list, and make them admin if nobody is yet. */
+  /** First time the owner joins: put them on the list, and make them admin if nobody is yet. */
   async welcomeHost(id, { steamId, name }) {
     const options = this.options(id);
     if (options.host) return;
@@ -762,7 +890,7 @@ class RustGame {
     await this.pushCompanion(id);
     if (!cfg.readUsers(this.cfgDir(id)).some((u) => u.group === 'owner')) {
       await this.m.rcon(id, `ownerid ${steamId} ${cfg.quote(name, 60)} "EZ Host"`);
-      this.m.emit('console', id, { text: `${name} is playing on this PC, so they are now this server's admin. Reconnect once for it to work.`, stream: 'system' });
+      this.m.emit('console', id, { text: `${name} is playing ${this.m.remote ? 'from your home network' : 'on this PC'}, so they are now this server's admin. Reconnect once for it to work.`, stream: 'system' });
     }
     this.m.emit('whitelist', id, this.whitelistStatus(id));
   }
@@ -1082,11 +1210,14 @@ class RustGame {
       rust: true,
       checks: rustAdvice({
         totalMb: Math.round(os.totalmem() / 1048576),
+        // On a computer that only serves, what counts is what its other programs leave over.
+        freeMb: this.m.remote ? freeMemoryMb() : null,
+        running: this.m.isRunning(id),
         serverMb: memoryForMap(worldSize),
         worldSize: Number(worldSize),
         players: Number(maxPlayers) || 10,
         fpsLimit: Number(limit ? limit.value : 240),
-        fps: Number.isFinite(now.Framerate) && now.Uptime > 120 ? Math.round(now.Framerate) : null,
+        fps: Number.isFinite(now.Framerate) && now.Uptime > 120 && !this.resting(id) ? Math.round(now.Framerate) : null,
         entities: Number.isFinite(now.EntityCount) ? now.EntityCount : null,
         uptimeSeconds: Number(now.Uptime) || 0,
         freeDiskGb: await this.freeDiskGb(),
@@ -1120,6 +1251,8 @@ class RustGame {
       port: Number(config.port),
       openPort: config.rust.openPort !== false,
       listed: Boolean(config.rust.listed),
+      phone: config.rust.phone === true,
+      phonePort: phonePort(config.port),
       headerImage: file['server.headerimage'] || '',
       url: file['server.url'] || '',
       worldSize: config.rust.worldSize,
@@ -1170,6 +1303,7 @@ class RustGame {
       maxPlayers,
       ...(typeof values.openPort === 'boolean' ? { openPort: values.openPort } : {}),
       ...(typeof values.listed === 'boolean' ? { listed: values.listed } : {}),
+      ...(typeof values.phone === 'boolean' ? { phone: values.phone } : {}),
     });
     if (patch['server.hostname']) await this.m.updateConfig(id, { name: patch['server.hostname'] });
     const after = this.settings(id);
@@ -1178,7 +1312,7 @@ class RustGame {
       if (name === 'server.gamemode') continue; // only read while starting
       await this.m.rcon(id, `${name} ${cfg.setting(value ?? DEFAULTS[name])}`);
     }
-    return { ...after, needsRestart: ['port', 'gameMode', 'openPort', 'listed'].some((key) => after[key] !== before[key]) };
+    return { ...after, needsRestart: ['port', 'gameMode', 'openPort', 'listed', 'phone'].some((key) => after[key] !== before[key]) };
   }
 
   /**
@@ -1224,4 +1358,4 @@ class RustGame {
   }
 }
 
-module.exports = { RustGame, APP_ID, MAP, GAME_MODES, memoryForMap, explainRejection };
+module.exports = { RustGame, pathsBuilt, APP_ID, MAP, GAME_MODES, memoryForMap, explainRejection };

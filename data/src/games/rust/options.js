@@ -52,8 +52,12 @@ const GROUPS = [
     on('server.hideplayeronmap', 'Hide your own position on the map', 'For a harder game.', false),
     on('server.fogofwar', 'Map starts dark', 'You uncover it by walking around.', false),
     on('server.compassenabled', 'Compass at the top of the screen', '', true),
+    num('spawn.max_density', 'How full the island is', 'Roadside loot, ore, animals, plants and trees. More also uses more memory.', 1, 0.5, 2, 0.1, { unit: '×' }),
+    num('spawn.max_rate', 'How fast they come back', 'After someone took them.', 1, 0.1, 5, 0.1, { unit: '×' }),
     num('minicopter.population', 'Minicopters lying around', 'Per square kilometre. The normal game has none; you buy them at Bandit Camp.', 0, 0, 20, 0.5),
     num('hotairballoon.population', 'Hot air balloons', 'Per square kilometre.', 1, 0, 20, 0.5),
+    num('modularcar.population', 'Cars along the roads', 'They need parts and fuel before they drive.', 3, 0, 20, 1),
+    num('motorrowboat.population', 'Boats on the beach', '', 1, 0, 20, 0.5),
     on('server.events', 'Airdrops, helicopter, cargo ship and other events', 'Off stops all of them, whatever is chosen above.', true),
     on('vehicle.trainskeeprunning', 'Trains keep going without a driver', '', false),
     on('bradley.enabled', 'Bradley tank at the Launch Site', '', true),
@@ -103,10 +107,11 @@ const RATES = [
   { key: 'loot', name: 'Loot in barrels and crates', help: 'More scrap, parts and materials. Weapons stay single.', max: 50 },
   { key: 'craftSpeed', name: 'Crafting speed', help: '', max: 1000 },
   { key: 'smeltSpeed', name: 'Furnace speed', help: 'Furnaces, refineries and campfires.', max: 100 },
+  { key: 'scientists', name: 'Scientists', help: 'At landmarks, oil rigs, in tunnels, on the cargo ship and at junk piles. Safe zone guards stay as they are.', max: 5 },
   { key: 'stackSize', name: 'Stack size', help: 'How much fits in one slot. Weapons and armour stay single.', max: 1000 },
 ];
 
-const NORMAL_RATES = { gather: 1, pickup: 1, quarry: 1, loot: 1, craftSpeed: 1, smeltSpeed: 1, stackSize: 1, dayMinutes: 0, nightMinutes: 0 };
+const NORMAL_RATES = { gather: 1, pickup: 1, quarry: 1, loot: 1, craftSpeed: 1, smeltSpeed: 1, scientists: 1, stackSize: 1, dayMinutes: 0, nightMinutes: 0 };
 
 // Times are hours in the game, as the game itself counts them.
 const EVENTS = [
@@ -124,12 +129,12 @@ const OFTEN = { never: 0, rare: 2, normal: 1, often: 0.5, 'very-often': 0.25 };
 const SCENES = [['Clear', 'Clear sky'], ['Dust', 'Dust'], ['Fog', 'Fog'], ['Overcast', 'Clouds'], ['RainMild', 'Light rain'], ['RainHeavy', 'Heavy rain'], ['Storm', 'Storm']];
 
 const PRESETS = [
-  { id: 'duo', name: 'Two friends', tag: 'Recommended', about: 'Real Rust, without the full-time job. Gather 3 times as much, craft faster, short nights and slow decay, so an evening of playing gets you somewhere.',
-    rates: { gather: 3, pickup: 3, quarry: 2, loot: 2, craftSpeed: 3, smeltSpeed: 3, stackSize: 3, dayMinutes: 50, nightMinutes: 8 },
-    cfg: { 'decay.scale': 0.25, 'decay.upkeep_period_minutes': 4320, 'server.corpsedespawn': 1200, 'server.idlekick': 0 }, events: 'often' },
+  { id: 'duo', name: 'Two friends', tag: 'Recommended', about: 'Everything Rust has, made busy enough for two. Twice the scientists, half as much again of loot, ore and animals, more events and vehicles. Gather 3 times as much, craft faster, short nights and slow decay.',
+    rates: { gather: 3, pickup: 3, quarry: 2, loot: 2, craftSpeed: 3, smeltSpeed: 3, stackSize: 3, scientists: 2, dayMinutes: 50, nightMinutes: 8 },
+    cfg: { 'decay.scale': 0.25, 'decay.upkeep_period_minutes': 4320, 'server.corpsedespawn': 1200, 'server.idlekick': 0, 'spawn.max_density': 1.5, 'spawn.max_rate': 2, 'minicopter.population': 1, 'modularcar.population': 5, 'motorrowboat.population': 2, 'bradley.respawndelayminutes': 30 }, events: 'often' },
   { id: 'coop', name: 'Together against the island', about: 'You cannot hurt each other. More scientists and animals to fight, more events, nothing rots away while you are offline.',
-    rates: { gather: 3, pickup: 3, quarry: 2, loot: 2, craftSpeed: 3, smeltSpeed: 3, stackSize: 3, dayMinutes: 50, nightMinutes: 10 },
-    cfg: { 'server.pve': true, 'decay.scale': 0, 'decay.upkeep': false, 'server.corpsedespawn': 1800, 'server.idlekick': 0, 'bear.population': 3, 'halloween.scarecrowpopulation': 3, 'player.dropbackpackondeath': false }, events: 'often' },
+    rates: { gather: 3, pickup: 3, quarry: 2, loot: 2, craftSpeed: 3, smeltSpeed: 3, stackSize: 3, scientists: 2, dayMinutes: 50, nightMinutes: 10 },
+    cfg: { 'server.pve': true, 'spawn.max_density': 1.5, 'spawn.max_rate': 2, 'decay.scale': 0, 'decay.upkeep': false, 'server.corpsedespawn': 1800, 'server.idlekick': 0, 'bear.population': 3, 'halloween.scarecrowpopulation': 3, 'player.dropbackpackondeath': false }, events: 'often' },
   { id: 'fast', name: 'One evening', about: 'From spear to rockets in one night. 10 times everything, almost instant crafting.',
     rates: { gather: 10, pickup: 10, quarry: 5, loot: 4, craftSpeed: 20, smeltSpeed: 10, stackSize: 10, dayMinutes: 50, nightMinutes: 5 },
     cfg: { 'decay.scale': 0.5, 'server.corpsedespawn': 1200, 'server.idlekick': 0, 'minicopter.population': 2 }, events: 'very-often' },
@@ -198,7 +203,7 @@ function companionSettings(rust, message) {
     FriendsOnly: rust.friendsOnly !== false,
     Friends: (rust.friends || []).map((f) => f.steamId),
     TurnAwayMessage: message || 'This server is for friends only. Ask the host to add you.',
-    Gather: r.gather, Pickup: r.pickup, Quarry: r.quarry, Loot: r.loot, CraftSpeed: r.craftSpeed, SmeltSpeed: r.smeltSpeed, StackSize: r.stackSize,
+    Gather: r.gather, Pickup: r.pickup, Quarry: r.quarry, Loot: r.loot, CraftSpeed: r.craftSpeed, SmeltSpeed: r.smeltSpeed, Scientists: r.scientists, StackSize: r.stackSize,
     DayMinutes: r.dayMinutes, NightMinutes: r.nightMinutes,
   };
 }
@@ -303,6 +308,7 @@ class RustOptions {
     let all = this.cached();
     if (!all.length && this.m.isRunning(id)) all = await this.refresh(id).catch(() => []);
     const auto = cfg.readServerCfg(path.join(this.game.cfgDir(id), 'serverauto.cfg'));
+    if (this.m.remote) delete auto['fps.limit']; // may be the slow pace of an empty server, see RustGame.pace
     const value = (key, def) => values[key] ?? auto[key] ?? def;
     return {
       pluginsOn: this.game.pluginsOn(id),
@@ -342,6 +348,7 @@ class RustOptions {
     if (this.m.isRunning(id)) await this.m.rcon(id, 'server.writecfg').catch(() => {});
     // Rust also keeps its own copy of some settings; without this line there, the normal value counts again.
     else cfg.writeServerCfg(path.join(this.game.cfgDir(id), 'serverauto.cfg'), Object.fromEntries(keys.filter((k) => patch[k] === null).map((k) => [k, null])), { create: false });
+    if (patch['fps.limit'] !== undefined) await this.game.pace(id);
     await this.game.setOptions(id, { preset: null });
     return { restart: restart && this.game.running(id) };
   }
